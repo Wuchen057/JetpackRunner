@@ -1,8 +1,14 @@
 import { Node, Sprite, SpriteFrame, UITransform } from 'cc';
 import { AssetBank } from './AssetBank';
-import { GameConfig } from './GameConfig';
+import { computeViewportMetrics, GameConfig, LAB_SECTORS, ViewportMetrics } from './GameConfig';
+
+const POOL_SCIENTIST = 'scientist';
+const POOL_SCI_ALERT = 'sci_alert';
 
 interface ScrollLayer {
+    name: string;
+    layerKey: 'farFrame' | 'midFrame' | 'floorFrame';
+    holder: Node;
     tiles: Node[];
     factor: number;
 }
@@ -35,10 +41,13 @@ export class ParallaxBg {
     private sciSpawnTimer = 1.5;
     private root: Node;
     private assets: AssetBank;
+    private vp: ViewportMetrics;
+    private activeSectorIndex = 0;
 
-    constructor(bgRoot: Node, assets: AssetBank) {
+    constructor(bgRoot: Node, assets: AssetBank, vp?: ViewportMetrics) {
         this.root = bgRoot;
         this.assets = assets;
+        this.vp = vp ?? computeViewportMetrics();
         this.buildLayers();
 
         for (let i = 0; i < 4; i++) {
@@ -52,21 +61,86 @@ export class ParallaxBg {
         this.sciDownFrame = assets.getFrame('scientist_down');
     }
 
+    public setViewport(vp: ViewportMetrics): void {
+        this.vp = vp;
+        this.ensureTileCoverage();
+    }
+
+    /**
+     * Switches to the redrawn pixel-art background set for `sectorIndex`.
+     * When `immediate` is false (during gameplay at 1km, 2km, 3km...), incoming tiles
+     * recycling on the right edge seamlessly adopt the new scene's textures!
+     */
+    public setSectorTheme(sectorIndex: number, immediate = false): void {
+        this.activeSectorIndex = Math.max(0, sectorIndex);
+        const halfTile = GameConfig.DESIGN_W * 0.5;
+        for (const layer of this.layers) {
+            const sf = this.getLayerFrame(layer.layerKey, this.activeSectorIndex);
+            if (!sf) continue;
+            for (const tile of layer.tiles) {
+                if (immediate || tile.position.x - halfTile >= this.vp.halfW + 4) {
+                    const sp = tile.getComponent(Sprite);
+                    if (sp && sp.spriteFrame !== sf) {
+                        sp.spriteFrame = sf;
+                    }
+                }
+            }
+        }
+    }
+
+    private getLayerFrame(layerKey: 'farFrame' | 'midFrame' | 'floorFrame', sectorIndex: number): SpriteFrame | null {
+        const sector = LAB_SECTORS[sectorIndex % LAB_SECTORS.length];
+        return this.assets.getFrame(sector[layerKey]);
+    }
+
+    private getNeededTileCount(): number {
+        return Math.max(3, Math.ceil(this.vp.width / GameConfig.DESIGN_W) + 2);
+    }
+
+    private ensureTileCoverage(): void {
+        const needed = this.getNeededTileCount();
+        const W = GameConfig.DESIGN_W;
+        for (const layer of this.layers) {
+            if (layer.tiles.length >= needed) continue;
+            let maxX = -Infinity;
+            for (const t of layer.tiles) {
+                if (t.position.x > maxX) maxX = t.position.x;
+            }
+            if (!isFinite(maxX)) maxX = -W;
+            while (layer.tiles.length < needed) {
+                const idx = layer.tiles.length;
+                const frameName = LAB_SECTORS[this.activeSectorIndex % LAB_SECTORS.length][layer.layerKey];
+                const tile = this.assets.createSpriteNode(
+                    `${layer.name}_${idx}`,
+                    frameName,
+                    layer.holder,
+                    W,
+                    GameConfig.DESIGN_H
+                );
+                maxX += W;
+                tile.setPosition(maxX, 0, 0);
+                layer.tiles.push(tile);
+            }
+        }
+    }
+
     private buildLayers(): void {
-        const specs: Array<{ name: string; frame: string; factor: number }> = [
-            { name: 'FarLab', frame: 'bg_far_lab', factor: 0.28 },
-            { name: 'MidPipes', frame: 'bg_mid_pipes', factor: 0.58 },
-            { name: 'FloorCeiling', frame: 'bg_floor_ceiling', factor: 1.0 },
+        const specs: Array<{ name: string; layerKey: 'farFrame' | 'midFrame' | 'floorFrame'; factor: number }> = [
+            { name: 'FarLab', layerKey: 'farFrame', factor: 0.42 },
+            { name: 'MidPipes', layerKey: 'midFrame', factor: 0.64 },
+            { name: 'FloorCeiling', layerKey: 'floorFrame', factor: 1.0 },
         ];
 
+        const count = this.getNeededTileCount();
         for (const spec of specs) {
             const holder = new Node(spec.name);
             holder.parent = this.root;
             const tiles: Node[] = [];
-            for (let i = 0; i < 3; i++) {
+            const frameName = LAB_SECTORS[0][spec.layerKey];
+            for (let i = 0; i < count; i++) {
                 const tile = this.assets.createSpriteNode(
                     `${spec.name}_${i}`,
-                    spec.frame,
+                    frameName,
                     holder,
                     GameConfig.DESIGN_W,
                     GameConfig.DESIGN_H
@@ -74,28 +148,45 @@ export class ParallaxBg {
                 tile.setPosition((i - 1) * GameConfig.DESIGN_W, 0, 0);
                 tiles.push(tile);
             }
-            this.layers.push({ tiles, factor: spec.factor });
+            this.layers.push({
+                name: spec.name,
+                layerKey: spec.layerKey,
+                holder,
+                tiles,
+                factor: spec.factor,
+            });
         }
     }
 
     public reset(spawnTitleScientists = false): void {
+        this.ensureTileCoverage();
+        this.setSectorTheme(0, true);
         for (const layer of this.layers) {
             for (let i = 0; i < layer.tiles.length; i++) {
                 layer.tiles[i].setPosition((i - 1) * GameConfig.DESIGN_W, 0, 0);
             }
         }
         for (const s of this.scientists) {
-            s.node.destroy();
+            this.releaseScientist(s);
         }
         this.scientists = [];
         this.sciSpawnTimer = 1.1;
 
         if (spawnTitleScientists) {
+            const rightBound = Math.min(420, this.vp.halfW - 120);
             // 3 scientists calmly strolling in the lab BEFORE the wall is breached!
             this.spawnScientistAt(-160, 1, 28, 'calm');
             this.spawnScientistAt(150, -1, 24, 'calm');
-            this.spawnScientistAt(420, -1, 30, 'calm');
+            this.spawnScientistAt(rightBound, -1, 30, 'calm');
         }
+    }
+
+    private releaseScientist(s: ScientistNpc): void {
+        if (s.alertNode) {
+            this.assets.releaseSpriteNode(POOL_SCI_ALERT, s.alertNode, 16);
+            s.alertNode = null;
+        }
+        this.assets.releaseSpriteNode(POOL_SCIENTIST, s.node, 16);
     }
 
     /** Called the instant the hero blasts open the left wall! */
@@ -118,7 +209,7 @@ export class ParallaxBg {
             s.sprite.spriteFrame = this.panicFrames[0];
         }
         if (showAlert && !s.alertNode) {
-            const alert = this.assets.createSpriteNode('SciAlert', 'warning_alert', s.node, 30, 30);
+            const alert = this.assets.acquireSpriteNode(POOL_SCI_ALERT, 'SciAlert', 'warning_alert', s.node, 30, 30);
             alert.setPosition(0, 68, 0);
             s.alertNode = alert;
             s.alertTimer = 0.7;
@@ -149,7 +240,7 @@ export class ParallaxBg {
         s.state = 'down';
         s.knockVx = 170;
         if (s.alertNode) {
-            s.alertNode.destroy();
+            this.assets.releaseSpriteNode(POOL_SCI_ALERT, s.alertNode, 16);
             s.alertNode = null;
         }
         if (this.sciDownFrame) {
@@ -165,6 +256,7 @@ export class ParallaxBg {
 
     /** Calm unhurried walking update on the Title Screen BEFORE the wall is blasted. */
     public updateTitleIdle(dt: number): void {
+        const rightBound = Math.min(520, this.vp.halfW - 90);
         for (const s of this.scientists) {
             if (s.state !== 'calm') continue;
             let nx = s.node.position.x + s.dir * s.walkSpeed * dt;
@@ -172,8 +264,8 @@ export class ParallaxBg {
                 nx = -325;
                 s.dir = 1;
                 s.node.setScale(1, 1, 1);
-            } else if (nx > 520) {
-                nx = 520;
+            } else if (nx > rightBound) {
+                nx = rightBound;
                 s.dir = -1;
                 s.node.setScale(-1, 1, 1);
             }
@@ -190,6 +282,9 @@ export class ParallaxBg {
 
     public update(dt: number, scrollSpeed: number, heroFlying: boolean, allowSpawn = true): void {
         const W = GameConfig.DESIGN_W;
+        const halfW = W * 0.5;
+        const recycleLeftX = -this.vp.halfW - W * 0.6;
+        const offscreenRightEdge = this.vp.halfW + 6;
 
         for (const layer of this.layers) {
             const dx = scrollSpeed * layer.factor * dt;
@@ -199,23 +294,60 @@ export class ParallaxBg {
                 tile.setPosition(x, 0, 0);
                 if (x > maxX) maxX = x;
             }
+            const targetFrame = this.getLayerFrame(layer.layerKey, this.activeSectorIndex);
             for (const tile of layer.tiles) {
-                if (tile.position.x <= -W * 1.5) {
+                if (tile.position.x <= recycleLeftX) {
                     tile.setPosition(maxX + W, 0, 0);
                     maxX += W;
+                }
+                // Guarantee EVERY tile waiting off-screen right immediately adopts the new 1km/2km/3km scene!
+                if (targetFrame && tile.position.x - halfW >= offscreenRightEdge) {
+                    const sp = tile.getComponent(Sprite);
+                    if (sp && sp.spriteFrame !== targetFrame) {
+                        sp.spriteFrame = targetFrame;
+                    }
                 }
             }
         }
 
-        // Spawn scientists ahead (calm until hero draws near, then they panic!)
+        // Guaranteed >= 1 scientist on screen at all times, probabilistic multi-spawn up to max 6!
         if (allowSpawn) {
+            const MAX_SCIENTISTS_ON_SCREEN = 6;
+            let aliveVisible = 0;
+            for (const s of this.scientists) {
+                if (s.state !== 'down' && s.node.position.x >= -this.vp.halfW - 20 && s.node.position.x <= this.vp.halfW + 140) {
+                    aliveVisible += 1;
+                }
+            }
             this.sciSpawnTimer -= dt;
-            if (this.sciSpawnTimer <= 0 && this.scientists.length < 5) {
-                const dir = Math.random() < 0.55 ? -1 : 1;
-                this.spawnScientistAt(GameConfig.HALF_W + 90, dir, 35 + Math.random() * 20, 'calm');
-                this.sciSpawnTimer = 1.6 + Math.random() * 2.0;
+
+            const mustGuaranteeOne = aliveVisible === 0 && this.scientists.length < MAX_SCIENTISTS_ON_SCREEN;
+            const timerReady = this.sciSpawnTimer <= 0 && this.scientists.length < MAX_SCIENTISTS_ON_SCREEN;
+
+            if (mustGuaranteeOne || timerReady) {
+                const slots = MAX_SCIENTISTS_ON_SCREEN - this.scientists.length;
+                // Probabilistic wave size: 1 (42%), 2 (28%), 3 (16%), 4 (9%), 5-6 (5%), capped at remaining slots!
+                const r = Math.random();
+                let desired = 1;
+                if (r < 0.42) desired = 1;
+                else if (r < 0.70) desired = 2;
+                else if (r < 0.86) desired = 3;
+                else if (r < 0.95) desired = 4;
+                else if (r < 0.985) desired = 5;
+                else desired = 6;
+
+                const spawnCount = Math.min(slots, desired);
+                let baseX = mustGuaranteeOne ? this.vp.halfW + 36 : this.vp.halfW + 84;
+                for (let k = 0; k < spawnCount; k++) {
+                    const dir = Math.random() < 0.55 ? -1 : 1;
+                    this.spawnScientistAt(baseX, dir, 34 + Math.random() * 26, 'calm');
+                    baseX += 72 + Math.random() * 68;
+                }
+                this.sciSpawnTimer = 1.2 + Math.random() * 1.4;
             }
         }
+
+        const despawnLeftX = -this.vp.halfW - 160;
 
         // Update all scientists
         for (let i = this.scientists.length - 1; i >= 0; i--) {
@@ -225,7 +357,7 @@ export class ParallaxBg {
             if (s.alertNode) {
                 s.alertTimer -= dt;
                 if (s.alertTimer <= 0) {
-                    s.alertNode.destroy();
+                    this.assets.releaseSpriteNode(POOL_SCI_ALERT, s.alertNode, 16);
                     s.alertNode = null;
                 }
             }
@@ -234,8 +366,8 @@ export class ParallaxBg {
                 s.knockVx = Math.max(0, s.knockVx - 680 * dt);
                 const nx = s.node.position.x + (-scrollSpeed + s.knockVx) * dt;
                 s.node.setPosition(nx, GameConfig.FLOOR_Y + 24, 0);
-                if (nx < -GameConfig.HALF_W - 160) {
-                    s.node.destroy();
+                if (nx < despawnLeftX) {
+                    this.releaseScientist(s);
                     this.scientists.splice(i, 1);
                 }
                 continue;
@@ -267,8 +399,8 @@ export class ParallaxBg {
                 }
             }
 
-            if (nx < -GameConfig.HALF_W - 140) {
-                s.node.destroy();
+            if (nx < despawnLeftX) {
+                this.releaseScientist(s);
                 this.scientists.splice(i, 1);
             }
         }
@@ -276,7 +408,7 @@ export class ParallaxBg {
 
     private spawnScientistAt(x: number, dir: number, walkSpeed: number, initialState: 'calm' | 'panic'): void {
         const startFrame = initialState === 'calm' ? 'scientist_walk_0' : 'scientist_run_0';
-        const node = this.assets.createSpriteNode('Scientist', startFrame, this.root, 96, 112);
+        const node = this.assets.acquireSpriteNode(POOL_SCIENTIST, 'Scientist', startFrame, this.root, 96, 112);
         node.setScale(dir, 1, 1);
         node.setPosition(x, GameConfig.FLOOR_Y + 46, 0);
         this.scientists.push({

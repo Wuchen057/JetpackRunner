@@ -1,15 +1,23 @@
 import { Color, Graphics, Layers, Node, Sprite, SpriteFrame, UIOpacity, UITransform } from 'cc';
 import { AssetBank } from './AssetBank';
-import { BulletStyle, GameConfig } from './GameConfig';
+import { BulletStyle, GameConfig, HeroSkinId, VehicleType } from './GameConfig';
+import { HeroSkinBundle, resolveHeroSkinBundle, VEHICLE_SPECS } from './HeroSkinRegistry';
 
 export type HazardKind = 'zapper' | 'missile' | 'laser';
+export type HitResult = 'died' | 'vehicle' | 'shield' | 'ignored';
 
 interface BulletEntity {
     node: Node;
+    sprite: Sprite;
+    frames: SpriteFrame[];
+    animTimer: number;
+    frameIdx: number;
     vx: number;
     vy: number;
     life: number;
     maxLife: number;
+    style: BulletStyle;
+    isMechShell?: boolean;
 }
 
 interface SparkEntity {
@@ -19,6 +27,7 @@ interface SparkEntity {
     life: number;
     maxLife: number;
     gravity: number;
+    spinSpeed: number;
 }
 
 const RAINBOW_COLORS = [
@@ -29,6 +38,32 @@ const RAINBOW_COLORS = [
     new Color(206, 112, 255, 255),
 ];
 
+const COLOR_PLASMA_BULLET = new Color(92, 240, 255, 255);
+const COLOR_PLASMA_SPARK = new Color(110, 246, 255, 255);
+const COLOR_MAGMA_BULLET = new Color(255, 112, 42, 255);
+const COLOR_MAGMA_SPARK = new Color(255, 186, 64, 255);
+const COLOR_MECH_SHELL = new Color(255, 178, 66, 255);
+const COLOR_GRAVITY_SPARK = new Color(196, 134, 255, 255);
+const COLOR_BOOTS_SPARK = new Color(96, 250, 178, 255);
+const COLOR_SHIELD_STROKE = new Color(72, 238, 255, 230);
+const COLOR_SHIELD_RIM = new Color(196, 252, 255, 165);
+const COLOR_SHIELD_FILL = new Color(64, 224, 248, 34);
+const COLOR_GREEN_DASH_STROKE = new Color(72, 255, 152, 240);
+const COLOR_GREEN_DASH_FILL = new Color(46, 228, 128, 56);
+const COLOR_TIMESTOP_RING = new Color(188, 112, 255, 185);
+const COLOR_BIKE_FLAME = new Color(255, 52, 36, 255);
+const COLOR_DRAGON_AURA = new Color(255, 212, 74, 255);
+const COLOR_HEADSTART_STROKE = new Color(255, 196, 64, 235);
+const COLOR_HEADSTART_FILL = new Color(255, 124, 42, 52);
+const COLOR_WHITE = new Color(255, 255, 255, 255);
+
+const COLOR_VEH_BOOTS_FILL = new Color(46, 212, 146, 230);
+const COLOR_VEH_BOOTS_STROKE = new Color(192, 255, 224, 245);
+const COLOR_MUZZLE_FLASH = new Color(255, 244, 152, 255);
+
+const POOL_BULLET = 'jet_bullet';
+const POOL_SPARK = 'jet_spark';
+
 /**
  * Controls the hero's Jetpack Joyride physics, wall-breach intro animation, sprite animations,
  * per-jetpack-type firing & floor-impact sound effects (ding-ding-ding for bullets!),
@@ -36,28 +71,92 @@ const RAINBOW_COLORS = [
  */
 export class HeroController {
     public readonly node: Node;
+    private uiTransform: UITransform;
     private sprite: Sprite;
     private opacity: UIOpacity;
+    private vehicleGfx: Graphics;
     private shieldGfx: Graphics;
-    private magnetGfx: Graphics;
+    private handMagnetNode: Node;
+    private handMagnetSprite: Sprite;
+    private riderNode: Node;
+    private riderSprite: Sprite;
+    private windConeNode: Node;
+    private windConeSprite: Sprite;
+    private windConeFrames: SpriteFrame[] = [];
+    private windConeAnimTimer = 0;
+    private windConeFrameIdx = 0;
+    private windRingTimer = 0;
+    private muzzleNode: Node;
+    private muzzleSprite: Sprite;
+    private muzzleUi: UITransform;
 
     private assets: AssetBank;
     private fxRoot: Node;
 
-    private runFrames: SpriteFrame[] = [];
-    private flyFrames: SpriteFrame[] = [];
-    private fallFrame: SpriteFrame | null = null;
-    private hitFrame: SpriteFrame | null = null;
+    private skinId: HeroSkinId = 'classic';
+    private skinBundle!: HeroSkinBundle;
+    private handMagnetFrames: SpriteFrame[] = [];
+    private jetBulletFrames: Record<BulletStyle, SpriteFrame[]> = {
+        classic: [],
+        plasma: [],
+        rainbow: [],
+        magma: [],
+    };
+    private jetMuzzleFrames: Record<BulletStyle, SpriteFrame[]> = {
+        classic: [],
+        plasma: [],
+        rainbow: [],
+        magma: [],
+    };
+    private jetSparkFrames: Record<BulletStyle, SpriteFrame[]> = {
+        classic: [],
+        plasma: [],
+        rainbow: [],
+        magma: [],
+    };
+
+    public onHeavyLand: (() => void) | null = null;
 
     public vy = 0;
     public isThrusting = false;
     public isGrounded = true;
     public isDead = false;
 
-    public hasShield = false;
+    public shieldTimer = 0;
     public magnetTimer = 0;
+    public timeStopTimer = 0;
+    public coinRushTimer = 0;
+    public vehicleTimer = 0;
     public invulnTimer = 0;
+    public shieldInvulnDuration = GameConfig.INVULN_AFTER_SHIELD;
     public bulletStyle: BulletStyle = 'classic';
+    public vehicle: VehicleType = 'none';
+    public headStartActive = false;
+    public greenDashActive = false;
+
+    public get hasShield(): boolean {
+        return this.shieldTimer > 0;
+    }
+
+    private gravityDir: -1 | 1 = -1; // -1 = normal down, +1 = inverted up
+    private bootsBounceFlash = 0;
+    private bootsTapCooldown = 0;
+    private breachStartX = -548;
+    private titleIdleTime = 0;
+    private handMagnetAnimTimer = 0;
+    private handMagnetFrameIdx = 0;
+    private muzzleAnimTimer = 0;
+    private muzzleFrameIdx = 0;
+    private deathBounceCount = 0;
+    private deathTumbleAngle = 0;
+    private isProneSliding = false;
+    private slideSparkTimer = 0;
+    private mechThrusterTimer = 0;
+    private mechThrusterSfxCooldown = 0;
+    private headStartFlameTimer = 0;
+    private vehFxTimer = 0;
+    private vehSfxCooldown = 0;
+    private windDashSfxCooldown = 0;
 
     private animTimer = 0;
     private frameIdx = 0;
@@ -66,6 +165,8 @@ export class HeroController {
     private floorSfxCooldown = 0;
     private auraPulse = 0;
     private rainbowIdx = 0;
+    private shieldAuraDrawn = false;
+    private vehicleDrawn = false;
 
     private bullets: BulletEntity[] = [];
     private sparks: SparkEntity[] = [];
@@ -75,33 +176,110 @@ export class HeroController {
         this.fxRoot = fxRoot;
 
         this.node = assets.createSpriteNode('Hero', 'hero_run_0', worldRoot, 128, 128);
+        this.uiTransform = this.node.getComponent(UITransform)!;
         this.sprite = this.node.getComponent(Sprite)!;
         this.opacity = this.node.addComponent(UIOpacity);
 
+        const vehicleNode = new Node('VehicleOverlay');
+        vehicleNode.layer = Layers.Enum.UI_2D;
+        vehicleNode.parent = this.node;
+        vehicleNode.addComponent(UITransform).setContentSize(170, 170);
+        this.vehicleGfx = vehicleNode.addComponent(Graphics);
+
+        // Enlarged shield bubble container so it fully encloses hero, Heavy Mech & 2x-length Dragon!
         const shieldNode = new Node('ShieldAura');
         shieldNode.layer = Layers.Enum.UI_2D;
         shieldNode.parent = this.node;
-        shieldNode.addComponent(UITransform).setContentSize(140, 140);
+        shieldNode.addComponent(UITransform).setContentSize(520, 260);
         this.shieldGfx = shieldNode.addComponent(Graphics);
 
-        const magnetNode = new Node('MagnetAura');
-        magnetNode.layer = Layers.Enum.UI_2D;
-        magnetNode.parent = this.node;
-        magnetNode.addComponent(UITransform).setContentSize(150, 150);
-        this.magnetGfx = magnetNode.addComponent(Graphics);
+        // Compact, naturally proportioned pixel-art Handheld Magnet right in hero's front fist!
+        this.handMagnetNode = assets.createSpriteNode('HeroHandMagnet', 'hand_magnet_0', this.node, 48, 48);
+        this.handMagnetSprite = this.handMagnetNode.getComponent(Sprite)!;
+        this.handMagnetNode.setPosition(24, -8, 0);
+        this.handMagnetNode.active = false;
 
-        for (let i = 0; i < 4; i++) {
-            const f = assets.getFrame(`hero_run_${i}`);
-            if (f) this.runFrames.push(f);
-        }
+        // Live dynamic Rider node so ANY equipped Hero Skin (Classic / DeepSeek / Qwen) rides Bike, Truck & Dragon!
+        this.riderNode = assets.createSpriteNode('VehicleRider', 'hero_run_0', this.node, 128, 128);
+        this.riderSprite = this.riderNode.getComponent(Sprite)!;
+        this.riderNode.active = false;
+
+        // Supersonic Green Wind-Dash Mach Bow-Shock Cone wrapping the hero's nose!
+        this.windConeNode = assets.createSpriteNode('GreenWindCone', 'fx_wind_cone_0', this.node, 224, 168);
+        this.windConeSprite = this.windConeNode.getComponent(Sprite)!;
+        this.windConeNode.setPosition(34, 0, 0);
+        this.windConeNode.active = false;
+
+        // Live high-res animated jetpack nozzle muzzle flash right under exhaust
+        this.muzzleNode = assets.createSpriteNode('JetMuzzleFlash', 'jet_classic_muzzle_0', this.node, 68, 68);
+        this.muzzleSprite = this.muzzleNode.getComponent(Sprite)!;
+        this.muzzleUi = this.muzzleNode.getComponent(UITransform)!;
+        this.muzzleNode.setPosition(-18, -36, 0);
+        this.muzzleNode.active = false;
+
         for (let i = 0; i < 2; i++) {
-            const f = assets.getFrame(`hero_fly_${i}`);
-            if (f) this.flyFrames.push(f);
+            const wc = assets.getFrame(`fx_wind_cone_${i}`);
+            if (wc) this.windConeFrames.push(wc);
+            const hm = assets.getFrame(`hand_magnet_${i}`);
+            if (hm) this.handMagnetFrames.push(hm);
         }
-        this.fallFrame = assets.getFrame('hero_fall');
-        this.hitFrame = assets.getFrame('hero_hit');
+        this.setSkin('classic');
+
+        const styles: BulletStyle[] = ['classic', 'plasma', 'rainbow', 'magma'];
+        for (const st of styles) {
+            for (let i = 0; i < 2; i++) {
+                const bf = assets.getFrame(`jet_${st}_bullet_${i}`);
+                if (bf) this.jetBulletFrames[st].push(bf);
+                const mf = assets.getFrame(`jet_${st}_muzzle_${i}`);
+                if (mf) this.jetMuzzleFrames[st].push(mf);
+                const sf = assets.getFrame(`jet_${st}_spark_${i}`);
+                if (sf) this.jetSparkFrames[st].push(sf);
+            }
+        }
 
         this.reset();
+    }
+
+    /**
+     * Atomically switches the active Hero Skin AND all 6 bound vehicle driving sprite sets.
+     * Works safely both on Title/Shop screens and even if called live while riding a vehicle.
+     */
+    public setSkin(skin: HeroSkinId): void {
+        this.skinId = skin;
+        this.skinBundle = resolveHeroSkinBundle(skin, this.assets);
+        this.syncCurrentPoseFrame();
+    }
+
+    /** Refreshes the displayed SpriteFrame immediately after a skin switch or vehicle mount. */
+    private syncCurrentPoseFrame(): void {
+        if (!this.skinBundle) return;
+        if (this.isDead) {
+            const f = this.isProneSliding ? this.skinBundle.down : this.skinBundle.hit;
+            if (f) this.sprite.spriteFrame = f;
+            return;
+        }
+        const v = this.skinBundle.vehicles;
+        if (this.vehicle === 'mech') {
+            const f = this.isThrusting || !this.isGrounded ? v.mech.fly[0] : v.mech.walk[0];
+            if (f) this.sprite.spriteFrame = f;
+        } else if (this.vehicle === 'gravity') {
+            const f = this.isGrounded ? v.gravity.run[0] : v.gravity.flip[0];
+            if (f) this.sprite.spriteFrame = f;
+        } else if (this.vehicle === 'boots') {
+            const f = this.vy > 0 ? v.boots.jump : v.boots.run[0];
+            if (f) this.sprite.spriteFrame = f;
+        } else if (this.vehicle === 'bike') {
+            const f = !this.isGrounded && v.bike.jump ? v.bike.jump : v.bike.drive[0];
+            if (f) this.sprite.spriteFrame = f;
+        } else if (this.vehicle === 'truck') {
+            const f = !this.isGrounded && v.truck.jump ? v.truck.jump : v.truck.drive[0];
+            if (f) this.sprite.spriteFrame = f;
+        } else if (this.vehicle === 'dragon') {
+            if (v.dragon.fly[0]) this.sprite.spriteFrame = v.dragon.fly[0];
+        } else if (this.skinBundle.run[0]) {
+            this.sprite.spriteFrame = this.skinBundle.run[0];
+        }
+        this.updateMountedRider();
     }
 
     public reset(): void {
@@ -109,9 +287,33 @@ export class HeroController {
         this.isThrusting = false;
         this.isGrounded = true;
         this.isDead = false;
-        this.hasShield = false;
+        this.shieldTimer = 0;
         this.magnetTimer = 0;
+        this.timeStopTimer = 0;
+        this.coinRushTimer = 0;
+        this.vehicleTimer = 0;
         this.invulnTimer = 0;
+        this.vehicle = 'none';
+        this.headStartActive = false;
+        this.greenDashActive = false;
+        this.gravityDir = -1;
+        this.bootsBounceFlash = 0;
+        this.bootsTapCooldown = 0;
+        this.titleIdleTime = 0;
+        this.handMagnetAnimTimer = 0;
+        this.handMagnetFrameIdx = 0;
+        this.muzzleAnimTimer = 0;
+        this.muzzleFrameIdx = 0;
+        this.deathBounceCount = 0;
+        this.deathTumbleAngle = 0;
+        this.isProneSliding = false;
+        this.slideSparkTimer = 0;
+        this.mechThrusterTimer = 0;
+        this.mechThrusterSfxCooldown = 0;
+        this.headStartFlameTimer = 0;
+        this.vehFxTimer = 0;
+        this.vehSfxCooldown = 0;
+        this.windDashSfxCooldown = 0;
         this.animTimer = 0;
         this.frameIdx = 0;
         this.bulletCooldown = 0;
@@ -119,29 +321,56 @@ export class HeroController {
         this.floorSfxCooldown = 0;
         this.opacity.opacity = 255;
         this.node.active = true;
+        this.uiTransform.setContentSize(128, 128);
+        this.node.setScale(1, 1, 1);
         this.node.setPosition(GameConfig.HERO_X, GameConfig.HERO_MIN_Y, 0);
         this.node.setRotationFromEuler(0, 0, 0);
-        if (this.runFrames[0]) {
-            this.sprite.spriteFrame = this.runFrames[0];
+        if (this.skinBundle.run[0]) {
+            this.sprite.spriteFrame = this.skinBundle.run[0];
         }
+        this.vehicleGfx.clear();
         this.shieldGfx.clear();
-        this.magnetGfx.clear();
+        this.handMagnetNode.active = false;
+        this.riderNode.active = false;
+        this.windConeNode.active = false;
+        this.windConeAnimTimer = 0;
+        this.windConeFrameIdx = 0;
+        this.windRingTimer = 0;
+        this.muzzleNode.active = false;
+        this.vehicleDrawn = false;
+        this.shieldAuraDrawn = false;
         this.clearParticles();
     }
 
-    public hideBehindWall(): void {
+    /** Places hero visibly standing ready on the LEFT side of the lab wall on the Title Screen! */
+    public showReadyLeftOfWall(startX = -548): void {
         this.reset();
-        this.node.setPosition(-580, GameConfig.HERO_MIN_Y, 0);
-        this.node.active = false;
+        this.breachStartX = startX;
+        this.node.setPosition(startX, GameConfig.HERO_MIN_Y, 0);
+        this.node.setScale(1, 1, 1);
+        this.node.setRotationFromEuler(0, 0, 0);
+        this.node.active = true;
+        if (this.skinBundle.run[0]) {
+            this.sprite.spriteFrame = this.skinBundle.run[0];
+        }
     }
 
-    public startBreachEntrance(): void {
+    /** Gentle breathing idle pose on the Title Screen while waiting to blast through the wall. */
+    public updateTitleIdle(dt: number): void {
+        this.titleIdleTime += dt;
+        const bob = Math.sin(this.titleIdleTime * 3.4) * 3.0;
+        this.node.setPosition(this.breachStartX, GameConfig.HERO_MIN_Y + bob, 0);
+        this.node.setRotationFromEuler(0, 0, Math.sin(this.titleIdleTime * 1.7) * 2.0);
+    }
+
+    public startBreachEntrance(startX = -548): void {
+        this.breachStartX = startX;
         this.node.active = true;
-        this.node.setPosition(-580, GameConfig.HERO_MIN_Y + 24, 0);
+        this.node.setPosition(startX, GameConfig.HERO_MIN_Y + 24, 0);
         this.isGrounded = false;
         this.isThrusting = true;
-        if (this.flyFrames[0]) {
-            this.sprite.spriteFrame = this.flyFrames[0];
+        if (this.skinBundle.fly[0]) {
+            this.sprite.spriteFrame = this.skinBundle.fly[0];
         }
     }
 
@@ -153,33 +382,44 @@ export class HeroController {
     ): void {
         const clamped = Math.max(0, Math.min(1, progress));
         const ease = 1 - Math.pow(1 - clamped, 3);
-        const x = -580 + (GameConfig.HERO_X - -580) * ease;
+        const x = this.breachStartX + (GameConfig.HERO_X - this.breachStartX) * ease;
         const arcY = GameConfig.HERO_MIN_Y + Math.sin(clamped * Math.PI) * 85;
         this.node.setPosition(x, arcY, 0);
         this.node.setRotationFromEuler(0, 0, -8 * (1 - clamped));
 
         this.animTimer += dt * 18;
-        if (this.animTimer >= 1 && this.flyFrames.length > 0) {
+        if (this.animTimer >= 1 && this.skinBundle.fly.length > 0) {
             this.animTimer = 0;
-            this.frameIdx = (this.frameIdx + 1) % this.flyFrames.length;
-            this.sprite.spriteFrame = this.flyFrames[this.frameIdx];
+            this.frameIdx = (this.frameIdx + 1) % this.skinBundle.fly.length;
+            this.sprite.spriteFrame = this.skinBundle.fly[this.frameIdx];
         }
 
         this.fireSfxCooldown = Math.max(0, this.fireSfxCooldown - dt);
         this.floorSfxCooldown = Math.max(0, this.floorSfxCooldown - dt);
+        this.mechThrusterSfxCooldown = Math.max(0, this.mechThrusterSfxCooldown - dt);
 
         this.bulletCooldown -= dt;
         if (this.bulletCooldown <= 0) {
             this.spawnJetpackBullet();
             this.bulletCooldown = 0.055;
         }
+        this.updateMuzzleFlash(dt, true);
         this.updateBulletsAndSparks(dt, scrollSpeed, onCheckScientistHit);
         this.updateAuras(dt);
     }
 
     public clearParticles(): void {
-        for (const b of this.bullets) b.node.destroy();
-        for (const s of this.sparks) s.node.destroy();
+        for (const b of this.bullets) {
+            b.sprite.color = COLOR_WHITE;
+            b.node.setRotationFromEuler(0, 0, 0);
+            this.assets.releaseSpriteNode(POOL_BULLET, b.node, 96);
+        }
+        for (const s of this.sparks) {
+            const sp = s.node.getComponent(Sprite);
+            if (sp) sp.color = COLOR_WHITE;
+            s.node.setRotationFromEuler(0, 0, 0);
+            this.assets.releaseSpriteNode(POOL_SPARK, s.node, 160);
+        }
         this.bullets = [];
         this.sparks = [];
     }
@@ -192,36 +432,298 @@ export class HeroController {
         this.isThrusting = active;
     }
 
-    public activateShield(): void {
-        this.hasShield = true;
+    /** Called on a fresh screen press / key-down (Gravity Suit, Spring Boots, Harley Bike & Monster Truck jump!). */
+    public onPressDown(): void {
+        if (this.isDead || this.headStartActive || this.greenDashActive) return;
+        if (this.vehicle === 'gravity') {
+            this.gravityDir = this.gravityDir === -1 ? 1 : -1;
+            this.vy = this.gravityDir * 280;
+            this.isGrounded = false;
+            this.assets.playSfx('sfx_jet_plasma', 0.45);
+            // Dramatic bilateral violet-cyan anti-gravity phase shockwave burst on every flip!
+            this.spawnGravityFlipBurst(this.node.position.x, this.node.position.y);
+        } else if (this.vehicle === 'boots' && this.bootsTapCooldown <= 0) {
+            // Instant, snappy super-high spring jump on EVERY tap (reaches ~85-92% corridor height)!
+            this.vy = 1220;
+            this.isGrounded = false;
+            this.bootsTapCooldown = 0.16;
+            this.bootsBounceFlash = 0.22;
+            this.assets.playSfx('sfx_spring_boing', 0.62);
+            this.spawnColoredSparks(this.node.position.x, this.node.position.y - 46, 8, COLOR_BOOTS_SPARK);
+        } else if (this.vehicle === 'bike' && this.isGrounded) {
+            // Harley motorcycle jumps cleanly to 50% of corridor height (h = 237px with g = -2000 -> v0 = 974)!
+            this.vy = 974;
+            this.isGrounded = false;
+            this.assets.playSfx('sfx_veh_bike_rev', 0.68);
+            this.spawnColoredSparks(this.node.position.x - 42, GameConfig.FLOOR_Y + 12, 8, COLOR_BIKE_FLAME);
+        } else if (this.vehicle === 'truck' && this.isGrounded) {
+            // Cthulhu monster truck leaps cleanly to 50% of corridor height (h = 237px with g = -2000 -> v0 = 974)!
+            this.vy = 974;
+            this.isGrounded = false;
+            this.assets.playSfx('sfx_veh_truck_roar', 0.68);
+            this.spawnColoredSparks(this.node.position.x, GameConfig.FLOOR_Y + 14, 10, COLOR_BOOTS_SPARK);
+        }
     }
 
-    public activateMagnet(): void {
-        this.magnetTimer = GameConfig.MAGNET_DURATION;
+    public equipVehicle(type: Exclude<VehicleType, 'none'>, duration = GameConfig.VEHICLE_DURATION): void {
+        this.vehicle = type;
+        this.vehicleTimer = duration;
+        this.gravityDir = -1;
+        this.bootsBounceFlash = 0;
+        this.vehFxTimer = 0;
+        this.vehSfxCooldown = 0;
+        this.windDashSfxCooldown = 0;
+        this.node.setScale(1, 1, 1);
+        this.invulnTimer = Math.max(this.invulnTimer, 0.7);
+        const spec = VEHICLE_SPECS[type];
+        this.uiTransform.setContentSize(spec.width, spec.height);
+        this.syncCurrentPoseFrame();
+        if (type === 'bike') {
+            this.assets.playSfx('sfx_veh_bike_rev', 0.65);
+        } else if (type === 'truck') {
+            this.assets.playSfx('sfx_veh_truck_roar', 0.65);
+        } else if (type === 'dragon') {
+            // Majestic Dragon Roar played ONCE upon acquiring the Flying Dragon!
+            this.assets.playSfx('sfx_veh_dragon_roar', 0.95);
+        }
+        if (type === 'boots' && this.node.position.y <= GameConfig.HERO_MIN_Y + 6) {
+            this.vy = 1160;
+            this.isGrounded = false;
+            this.assets.playSfx('sfx_spring_boing', 0.55);
+        }
+        const tint =
+            type === 'gravity'
+                ? COLOR_GRAVITY_SPARK
+                : type === 'mech'
+                ? COLOR_MECH_SHELL
+                : type === 'bike'
+                ? COLOR_BIKE_FLAME
+                : type === 'dragon'
+                ? COLOR_DRAGON_AURA
+                : COLOR_BOOTS_SPARK;
+        this.spawnColoredSparks(this.node.position.x, this.node.position.y, 8, tint);
     }
 
-    public isInvulnerable(): boolean {
-        return this.invulnTimer > 0;
+    private dismountVehicle(grantGraceInvuln: boolean): void {
+        this.vehicle = 'none';
+        this.vehicleTimer = 0;
+        this.gravityDir = -1;
+        const baseSpec = VEHICLE_SPECS.none;
+        this.uiTransform.setContentSize(baseSpec.width, baseSpec.height);
+        this.node.setScale(1, 1, 1);
+        this.node.setRotationFromEuler(0, 0, 0);
+        this.node.setPosition(GameConfig.HERO_X, this.node.position.y, 0);
+        this.vehicleGfx.clear();
+        this.riderNode.active = false;
+        this.vehicleDrawn = false;
+        if (this.skinBundle.fly[0]) this.sprite.spriteFrame = this.skinBundle.fly[0];
+        if (grantGraceInvuln) {
+            this.invulnTimer = Math.max(this.invulnTimer, 1.0);
+        }
+    }
+
+    public setHeadStartActive(active: boolean): void {
+        this.headStartActive = active;
+        if (active) {
+            this.invulnTimer = Math.max(this.invulnTimer, 0.6);
+        } else {
+            this.invulnTimer = Math.max(this.invulnTimer, 1.4);
+        }
+    }
+
+    public setGreenDashActive(active: boolean): void {
+        this.greenDashActive = active;
+        if (active) {
+            this.invulnTimer = Math.max(this.invulnTimer, 0.6);
+            this.windDashSfxCooldown = 0.14;
+        } else {
+            this.invulnTimer = Math.max(this.invulnTimer, 1.2);
+            this.windDashSfxCooldown = 0;
+        }
+    }
+
+    public activateTimeStop(duration = GameConfig.TIMESTOP_DURATION): void {
+        this.timeStopTimer = Math.max(this.timeStopTimer, duration);
+    }
+
+    public activateCoinRush(duration = GameConfig.COINRUSH_DURATION): void {
+        this.coinRushTimer = Math.max(this.coinRushTimer, duration);
+    }
+
+    /** Drives exact cinematic parabolic arc & prone ground-slide pose during Slot Bomb Launch! */
+    public setBombFlightPose(y: number, angleDeg: number, isProne: boolean, emitSmoke: boolean, emitSparks: boolean): void {
+        this.isDead = true;
+        this.vehicle = 'none';
+        this.riderNode.active = false;
+        this.windConeNode.active = false;
+        this.handMagnetNode.active = false;
+        this.muzzleNode.active = false;
+        this.isProneSliding = isProne;
+        if (isProne && this.skinBundle.down) {
+            this.sprite.spriteFrame = this.skinBundle.down;
+            this.uiTransform.setContentSize(128, 72);
+            this.node.setRotationFromEuler(0, 0, angleDeg);
+        } else {
+            if (this.skinBundle.hit) this.sprite.spriteFrame = this.skinBundle.hit;
+            this.uiTransform.setContentSize(128, 128);
+            this.node.setRotationFromEuler(0, 0, angleDeg);
+        }
+        this.node.setScale(1, 1, 1);
+        this.node.setPosition(GameConfig.HERO_X, y, 0);
+        if (emitSmoke) {
+            const pNode = this.assets.acquireSpriteNode(
+                POOL_SPARK,
+                'BombTrail',
+                Math.random() < 0.5 ? 'jet_magma_muzzle_0' : 'jet_magma_spark_1',
+                this.fxRoot,
+                34,
+                34
+            );
+            pNode.setPosition(GameConfig.HERO_X - 18, y, 0);
+            pNode.getComponent(Sprite)!.color = COLOR_WHITE;
+            this.sparks.push({
+                node: pNode,
+                vx: -260 - Math.random() * 140,
+                vy: (Math.random() - 0.5) * 90,
+                life: 0,
+                maxLife: 0.24,
+                gravity: 60,
+                spinSpeed: 280,
+            });
+        }
+        if (emitSparks) {
+            this.spawnImpactSparks(GameConfig.HERO_X - 24, GameConfig.FLOOR_Y + 10, 3, 'classic');
+        }
+    }
+
+    /** Updates hero particles & auras during slot-bomb parabolic flight without running conflicting death-slide gravity. */
+    public updateBombParticlesOnly(
+        dt: number,
+        scrollSpeed: number,
+        onCheckScientistHit: (bx: number, by: number) => { x: number; y: number } | null
+    ): void {
+        this.updateAuras(dt);
+        this.updateBulletsAndSparks(dt, scrollSpeed, onCheckScientistHit);
     }
 
     /**
-     * Handles hitting a hazard with distinct SFX per hazard type!
-     * Returns 'died', 'shield', or 'ignored'.
+     * Legacy rider overlay ONLY used when a skin does not yet have integrated all-in-one driving art
+     * for Bike / Truck / Dragon. Automatically turns OFF as soon as integrated skin vehicle art is registered!
      */
-    public tryHit(hazard: HazardKind): 'died' | 'shield' | 'ignored' {
-        if (this.isDead || this.invulnTimer > 0) return 'ignored';
+    private updateMountedRider(): void {
+        if (this.isDead || (this.vehicle !== 'bike' && this.vehicle !== 'truck' && this.vehicle !== 'dragon')) {
+            if (this.riderNode.active) this.riderNode.active = false;
+            return;
+        }
+        const vehSlot = this.skinBundle.vehicles[this.vehicle];
+        if (vehSlot.integrated) {
+            if (this.riderNode.active) this.riderNode.active = false;
+            return;
+        }
+        this.riderNode.active = true;
+        const riderFrame =
+            this.isGrounded && this.skinBundle.run[0]
+                ? this.skinBundle.run[0]
+                : this.skinBundle.fly[0] ?? this.skinBundle.run[0];
+        if (riderFrame) {
+            this.riderSprite.spriteFrame = riderFrame;
+        }
+        if (this.vehicle === 'bike') {
+            this.riderNode.setPosition(-18, 28, 0);
+            this.riderNode.setScale(0.66, 0.66, 1);
+            this.riderNode.setRotationFromEuler(0, 0, -10);
+        } else if (this.vehicle === 'truck') {
+            this.riderNode.setPosition(28, 16, 0);
+            this.riderNode.setScale(0.48, 0.48, 1);
+            this.riderNode.setRotationFromEuler(0, 0, 0);
+        } else {
+            const headBob = this.frameIdx % 2 === 0 ? 3 : -3;
+            this.riderNode.setPosition(160, 44 + headBob, 0);
+            this.riderNode.setScale(0.58, 0.58, 1);
+            this.riderNode.setRotationFromEuler(0, 0, -6);
+        }
+    }
 
-        if (this.hasShield) {
-            this.hasShield = false;
-            this.invulnTimer = GameConfig.INVULN_AFTER_SHIELD;
+    public revive(invulnSec = 2.4): void {
+        this.isDead = false;
+        this.isProneSliding = false;
+        this.vehicle = 'none';
+        this.vehicleTimer = 0;
+        this.gravityDir = -1;
+        this.deathBounceCount = 0;
+        this.deathTumbleAngle = 0;
+        this.shieldTimer = GameConfig.SHIELD_DURATION;
+        this.invulnTimer = invulnSec;
+        this.vy = 220;
+        this.isGrounded = false;
+        this.opacity.opacity = 255;
+        this.uiTransform.setContentSize(128, 128);
+        this.node.setScale(1, 1, 1);
+        this.node.setRotationFromEuler(0, 0, 0);
+        this.node.setPosition(GameConfig.HERO_X, Math.max(this.node.position.y, -20), 0);
+        this.vehicleGfx.clear();
+        this.riderNode.active = false;
+        this.vehicleDrawn = false;
+        if (this.skinBundle.fly[0]) {
+            this.sprite.spriteFrame = this.skinBundle.fly[0];
+        }
+        this.spawnColoredSparks(this.node.position.x, this.node.position.y, 10, COLOR_PLASMA_SPARK);
+    }
+
+    public activateShield(duration = GameConfig.SHIELD_DURATION): void {
+        this.shieldTimer = Math.max(this.shieldTimer, duration);
+    }
+
+    public activateMagnet(duration = GameConfig.MAGNET_DURATION): void {
+        this.magnetTimer = Math.max(this.magnetTimer, duration);
+    }
+
+    public isInvulnerable(): boolean {
+        return this.invulnTimer > 0 || this.headStartActive || this.greenDashActive;
+    }
+
+    public isDeathSettled(): boolean {
+        return this.isDead && this.isProneSliding && Math.abs(this.vy) < 12;
+    }
+
+    /**
+     * Handles hitting a hazard with priority: Vehicle Armor -> Energy Shield -> Death Tumble!
+     */
+    public tryHit(hazard: HazardKind): HitResult {
+        if (this.isDead || this.invulnTimer > 0 || this.headStartActive || this.greenDashActive) return 'ignored';
+
+        if (this.vehicle !== 'none') {
+            this.dismountVehicle(false);
+            this.invulnTimer = Math.max(this.shieldInvulnDuration, 1.5);
+            this.vy = 220;
+            this.assets.playSfx('sfx_explosion', 0.85);
+            this.spawnImpactSparks(this.node.position.x, this.node.position.y, 8);
+            return 'vehicle';
+        }
+
+        if (this.shieldTimer > 0) {
+            this.shieldTimer = 0;
+            this.invulnTimer = this.shieldInvulnDuration;
             this.assets.playSfx(hazard === 'zapper' ? 'sfx_electric_zap' : 'sfx_explosion', 0.78);
             this.spawnImpactSparks(this.node.position.x, this.node.position.y, 6);
             return 'shield';
         }
 
         this.isDead = true;
+        this.isProneSliding = false;
         this.isThrusting = false;
-        this.vy = 260;
+        this.vehicle = 'none';
+        this.vehicleTimer = 0;
+        this.shieldTimer = 0;
+        this.gravityDir = -1;
+        this.uiTransform.setContentSize(128, 128);
+        this.node.setScale(1, 1, 1);
+        this.vehicleGfx.clear();
+        this.riderNode.active = false;
+        this.vehicleDrawn = false;
+        this.deathBounceCount = 0;
+        this.deathTumbleAngle = 15;
+        this.vy = 300;
 
         if (hazard === 'zapper' || hazard === 'laser') {
             this.assets.playSfx('sfx_electric_zap', 0.95);
@@ -230,17 +732,18 @@ export class HeroController {
             this.assets.playSfx('sfx_explosion', 0.92);
         }
 
-        if (this.hitFrame) {
-            this.sprite.spriteFrame = this.hitFrame;
+        if (this.skinBundle.hit) {
+            this.sprite.spriteFrame = this.skinBundle.hit;
         }
         return 'died';
     }
 
     public getHitCircle(): { x: number; y: number; r: number } {
+        const spec = VEHICLE_SPECS[this.isDead ? 'none' : this.vehicle];
         return {
-            x: this.node.position.x + 2,
-            y: this.node.position.y - 2,
-            r: GameConfig.HERO_HIT_RADIUS,
+            x: this.node.position.x + spec.hitOffsetX,
+            y: this.node.position.y + spec.hitOffsetY,
+            r: spec.hitRadius,
         };
     }
 
@@ -250,8 +753,26 @@ export class HeroController {
         isPlaying: boolean,
         onCheckScientistHit: (bx: number, by: number) => { x: number; y: number } | null
     ): void {
-        if (this.magnetTimer > 0) {
-            this.magnetTimer = Math.max(0, this.magnetTimer - dt);
+        if (isPlaying && !this.isDead) {
+            const dashing = this.headStartActive || this.greenDashActive;
+            if (this.shieldTimer > 0 && !dashing) {
+                this.shieldTimer = Math.max(0, this.shieldTimer - dt);
+            }
+            if (this.magnetTimer > 0) {
+                this.magnetTimer = Math.max(0, this.magnetTimer - dt);
+            }
+            if (this.timeStopTimer > 0) {
+                this.timeStopTimer = Math.max(0, this.timeStopTimer - dt);
+            }
+            if (this.coinRushTimer > 0) {
+                this.coinRushTimer = Math.max(0, this.coinRushTimer - dt);
+            }
+            if (this.vehicle !== 'none' && !dashing) {
+                this.vehicleTimer = Math.max(0, this.vehicleTimer - dt);
+                if (this.vehicleTimer <= 0) {
+                    this.dismountVehicle(true);
+                }
+            }
         }
         if (this.invulnTimer > 0) {
             this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -262,27 +783,145 @@ export class HeroController {
 
         this.fireSfxCooldown = Math.max(0, this.fireSfxCooldown - dt);
         this.floorSfxCooldown = Math.max(0, this.floorSfxCooldown - dt);
+        this.mechThrusterSfxCooldown = Math.max(0, this.mechThrusterSfxCooldown - dt);
+        this.vehSfxCooldown = Math.max(0, this.vehSfxCooldown - dt);
+        this.windDashSfxCooldown = Math.max(0, this.windDashSfxCooldown - dt);
 
         this.updateAuras(dt);
+        this.updateVehicleVisuals(dt);
+        this.updateMountedRider();
+        this.updateMuzzleFlash(
+            dt,
+            isPlaying && !this.isDead && !this.headStartActive && !this.greenDashActive && this.vehicle === 'none' && this.isThrusting
+        );
         this.updateBulletsAndSparks(dt, scrollSpeed, onCheckScientistHit);
 
         if (!isPlaying && !this.isDead) {
             return;
         }
 
+        // Death tumble -> prone face-down inertial floor slide!
         if (this.isDead) {
+            const proneY = GameConfig.FLOOR_Y + 34;
+            const groundY = this.isProneSliding ? proneY : GameConfig.HERO_MIN_Y;
             this.vy += GameConfig.GRAVITY * dt;
+            let ny = this.node.position.y + this.vy * dt;
+            if (ny <= groundY) {
+                if (!this.isProneSliding) {
+                    // Transition immediately to flat prone fallen pose upon touching floor!
+                    this.isProneSliding = true;
+                    if (this.skinBundle.down) {
+                        this.sprite.spriteFrame = this.skinBundle.down;
+                        this.uiTransform.setContentSize(128, 72);
+                    }
+                }
+                ny = proneY;
+                if (Math.abs(this.vy) > 160 && this.deathBounceCount < 2) {
+                    this.vy = Math.abs(this.vy) * 0.4;
+                    this.deathBounceCount += 1;
+                    this.spawnImpactSparks(GameConfig.HERO_X, GameConfig.FLOOR_Y + 10, 5);
+                    this.assets.playSfx('sfx_hit', 0.36);
+                } else {
+                    this.vy = 0;
+                    if (scrollSpeed > 45) {
+                        this.slideSparkTimer -= dt;
+                        if (this.slideSparkTimer <= 0) {
+                            this.slideSparkTimer = 0.08;
+                            this.spawnImpactSparks(GameConfig.HERO_X - 30, GameConfig.FLOOR_Y + 8, 2);
+                        }
+                    }
+                }
+            }
+            if (!this.isProneSliding) {
+                this.deathTumbleAngle = (this.deathTumbleAngle - 420 * dt) % 360;
+                this.node.setRotationFromEuler(0, 0, this.deathTumbleAngle);
+            } else {
+                const bounceTilt = ny > proneY + 4 ? -12 : 0;
+                this.node.setRotationFromEuler(0, 0, bounceTilt);
+            }
+            this.node.setPosition(GameConfig.HERO_X, ny, 0);
+            return;
+        }
+
+        // Head-start super boost OR Green Wind-Dash (200m invincible steerable flight!)
+        if (this.headStartActive || this.greenDashActive) {
+            let accel = GameConfig.GRAVITY;
+            if (this.isThrusting) {
+                accel += GameConfig.THRUST_ACCEL;
+            }
+            this.vy += accel * dt;
+            this.vy = Math.max(-680, Math.min(640, this.vy));
+
             let ny = this.node.position.y + this.vy * dt;
             if (ny <= GameConfig.HERO_MIN_Y) {
                 ny = GameConfig.HERO_MIN_Y;
                 this.vy = 0;
+                this.isGrounded = true;
+            } else {
+                this.isGrounded = false;
             }
+            if (ny >= GameConfig.HERO_MAX_Y) {
+                ny = GameConfig.HERO_MAX_Y;
+                if (this.vy > 0) this.vy = 0;
+            }
+
+            this.node.setScale(1, 1, 1);
             this.node.setPosition(GameConfig.HERO_X, ny, 0);
-            this.node.setRotationFromEuler(0, 0, ny > GameConfig.HERO_MIN_Y ? 18 : -10);
+            const boostTilt = Math.max(-14, Math.min(10, -8 - this.vy * 0.012));
+            this.node.setRotationFromEuler(0, 0, boostTilt);
+            this.animTimer += dt * 20;
+            if (this.animTimer >= 1 && this.skinBundle.fly.length > 0) {
+                this.animTimer = 0;
+                this.frameIdx = (this.frameIdx + 1) % this.skinBundle.fly.length;
+                if (this.vehicle === 'none') {
+                    this.sprite.spriteFrame = this.skinBundle.fly[this.frameIdx];
+                }
+            }
+            this.headStartFlameTimer -= dt;
+            if (this.headStartFlameTimer <= 0) {
+                this.headStartFlameTimer = 0.024;
+                if (this.greenDashActive) {
+                    this.spawnGreenWindDashFx(GameConfig.HERO_X, ny);
+                } else {
+                    this.spawnHeadStartFlame(GameConfig.HERO_X - 42, ny - 6);
+                }
+            }
+            // Continuous accelerating supersonic wind-slicing whoosh throughout the ENTIRE Green Dash!
+            if (this.greenDashActive && this.windDashSfxCooldown <= 0) {
+                this.assets.playSfx('sfx_green_dash_loop', 0.58);
+                this.windDashSfxCooldown = 0.175;
+            }
             return;
         }
 
-        // Active Jetpack Joyride vertical physics
+        // Vehicle-specific physics & animations!
+        if (this.vehicle === 'gravity') {
+            this.updateGravitySuit(dt, scrollSpeed);
+            return;
+        }
+        if (this.vehicle === 'mech') {
+            this.updateHeavyMech(dt, scrollSpeed);
+            return;
+        }
+        if (this.vehicle === 'boots') {
+            this.updateSpringBoots(dt, scrollSpeed);
+            return;
+        }
+        if (this.vehicle === 'bike') {
+            this.updateHarleyBike(dt, scrollSpeed);
+            return;
+        }
+        if (this.vehicle === 'truck') {
+            this.updateMonsterTruck(dt, scrollSpeed);
+            return;
+        }
+        if (this.vehicle === 'dragon') {
+            this.updateFlyingDragon(dt, scrollSpeed);
+            return;
+        }
+
+        // Default Jetpack Joyride vertical physics
+        this.node.setScale(1, 1, 1);
         let accel = GameConfig.GRAVITY;
         if (this.isThrusting) {
             accel += GameConfig.THRUST_ACCEL;
@@ -323,119 +962,968 @@ export class HeroController {
         // Sprite state animation
         if (this.isThrusting) {
             this.animTimer += dt * 16;
-            if (this.animTimer >= 1 && this.flyFrames.length > 0) {
+            if (this.animTimer >= 1 && this.skinBundle.fly.length > 0) {
                 this.animTimer = 0;
-                this.frameIdx = (this.frameIdx + 1) % this.flyFrames.length;
-                this.sprite.spriteFrame = this.flyFrames[this.frameIdx];
+                this.frameIdx = (this.frameIdx + 1) % this.skinBundle.fly.length;
+                this.sprite.spriteFrame = this.skinBundle.fly[this.frameIdx];
             }
         } else if (this.isGrounded) {
             const fps = 9 + (scrollSpeed - GameConfig.BASE_SPEED) * 0.015;
             this.advanceRunAnim(dt, fps);
-        } else if (this.fallFrame) {
-            this.sprite.spriteFrame = this.fallFrame;
+        } else if (this.skinBundle.fall) {
+            this.sprite.spriteFrame = this.skinBundle.fall;
         }
     }
 
-    private playJetpackFireSfx(): void {
-        if (this.bulletStyle === 'classic') {
-            this.assets.playSfx('sfx_gun_fire', 0.30);
-            this.fireSfxCooldown = 0.088;
-        } else if (this.bulletStyle === 'plasma') {
-            this.assets.playSfx('sfx_jet_plasma', 0.32);
-            this.fireSfxCooldown = 0.105;
-        } else {
-            this.assets.playSfx('sfx_jet_rainbow', 0.28);
-            this.fireSfxCooldown = 0.115;
+    private updateGravitySuit(dt: number, scrollSpeed: number): void {
+        const spec = VEHICLE_SPECS.gravity;
+        const gravFrames = this.skinBundle.vehicles.gravity;
+        const floorY = GameConfig.FLOOR_Y + spec.floorOffsetY;
+        const ceilY = GameConfig.CEILING_Y - spec.ceilOffsetY;
+
+        this.vy += this.gravityDir * 2500 * dt;
+        this.vy = Math.max(-780, Math.min(780, this.vy));
+
+        let ny = this.node.position.y + this.vy * dt;
+        let onSurface = false;
+        if (ny <= floorY) {
+            ny = floorY;
+            if (this.vy < 0) this.vy = 0;
+            if (this.gravityDir === -1) onSurface = true;
         }
-    }
-
-    private playFloorImpactSfx(): void {
-        if (this.floorSfxCooldown > 0) return;
-        if (this.bulletStyle === 'classic') {
-            // Iconic metallic "ding-ding-ding" bullet-on-metal-floor sound!
-            this.assets.playSfx('sfx_shell_ding', 0.38);
-            this.floorSfxCooldown = 0.068;
-        } else if (this.bulletStyle === 'plasma') {
-            this.assets.playSfx('sfx_spark_plasma', 0.28);
-            this.floorSfxCooldown = 0.085;
-        } else {
-            // Rainbow particles softly shimmer without harsh metallic clink
-            this.floorSfxCooldown = 0.12;
+        if (ny >= ceilY) {
+            ny = ceilY;
+            if (this.vy > 0) this.vy = 0;
+            if (this.gravityDir === 1) onSurface = true;
         }
-    }
+        this.isGrounded = onSurface;
 
-    private advanceRunAnim(dt: number, fps: number): void {
-        this.animTimer += dt * fps;
-        if (this.animTimer >= 1 && this.runFrames.length > 0) {
-            this.animTimer = 0;
-            this.frameIdx = (this.frameIdx + 1) % this.runFrames.length;
-            this.sprite.spriteFrame = this.runFrames[this.frameIdx];
-        }
-    }
+        this.node.setPosition(GameConfig.HERO_X + spec.xOffset, ny, 0);
+        this.node.setScale(1, this.gravityDir === 1 ? -1 : 1, 1);
+        this.node.setRotationFromEuler(0, 0, onSurface ? 0 : this.gravityDir * -6);
 
-    private spawnJetpackBullet(): void {
-        const px = this.node.position.x - 16 + (Math.random() * 14 - 7);
-        const py = this.node.position.y - 26;
-
-        const bNode = this.assets.createSpriteNode('JetBullet', 'bullet', this.fxRoot, 26, 26);
-        bNode.setPosition(px, py, 0);
-        const sp = bNode.getComponent(Sprite)!;
-        if (this.bulletStyle === 'plasma') {
-            sp.color = new Color(92, 240, 255, 255);
-        } else if (this.bulletStyle === 'rainbow') {
-            sp.color = RAINBOW_COLORS[this.rainbowIdx % RAINBOW_COLORS.length].clone();
-            this.rainbowIdx++;
-        }
-
-        this.bullets.push({
-            node: bNode,
-            vx: (Math.random() - 0.5) * 140 - 30,
-            vy: -880 - Math.random() * 220,
-            life: 0,
-            maxLife: 0.75,
-        });
-
-        if (Math.random() < 0.65) {
-            const fNode = this.assets.createSpriteNode(
-                'JetFlame',
-                Math.random() < 0.5 ? 'flame_0' : 'flame_1',
-                this.fxRoot,
-                22,
-                22
-            );
-            fNode.setPosition(px, py - 4, 0);
-            if (this.bulletStyle === 'plasma') {
-                fNode.getComponent(Sprite)!.color = new Color(92, 240, 255, 255);
+        // Live Gravity Suit VFX: magnetic levitation sole sparks on floor/ceiling + quantum warp trail while flipping!
+        this.vehFxTimer -= dt;
+        if (this.vehFxTimer <= 0) {
+            if (onSurface) {
+                this.vehFxTimer = 0.055;
+                const bootY = this.gravityDir === -1 ? GameConfig.FLOOR_Y + 10 : GameConfig.CEILING_Y - 10;
+                const sNode = this.assets.acquireSpriteNode(
+                    POOL_SPARK,
+                    'GravBootSpark',
+                    Math.random() < 0.5 ? 'jet_plasma_spark_0' : 'jet_plasma_spark_1',
+                    this.fxRoot,
+                    26,
+                    26
+                );
+                sNode.setPosition(GameConfig.HERO_X - 18 + (Math.random() - 0.5) * 18, bootY, 0);
+                sNode.getComponent(Sprite)!.color = Math.random() < 0.55 ? COLOR_PLASMA_SPARK : COLOR_GRAVITY_SPARK;
+                this.sparks.push({
+                    node: sNode,
+                    vx: -260 - Math.random() * 140,
+                    vy: -this.gravityDir * (55 + Math.random() * 75),
+                    life: 0,
+                    maxLife: 0.22,
+                    gravity: 0,
+                    spinSpeed: 280,
+                });
+            } else {
+                this.vehFxTimer = 0.032;
+                const wNode = this.assets.acquireSpriteNode(
+                    POOL_SPARK,
+                    'GravWarpMote',
+                    Math.random() < 0.5 ? 'jet_plasma_muzzle_0' : 'jet_plasma_spark_1',
+                    this.fxRoot,
+                    32,
+                    32
+                );
+                wNode.setPosition(GameConfig.HERO_X - 24 + (Math.random() - 0.5) * 20, ny + (Math.random() - 0.5) * 34, 0);
+                wNode.getComponent(Sprite)!.color = Math.random() < 0.5 ? COLOR_GRAVITY_SPARK : COLOR_PLASMA_SPARK;
+                this.sparks.push({
+                    node: wNode,
+                    vx: -340 - Math.random() * 160,
+                    vy: -this.vy * 0.22 + (Math.random() - 0.5) * 60,
+                    life: 0,
+                    maxLife: 0.24,
+                    gravity: 0,
+                    spinSpeed: 360,
+                });
             }
+        }
+
+        if (onSurface) {
+            const fps = 10 + (scrollSpeed - GameConfig.BASE_SPEED) * 0.014;
+            this.animTimer += dt * fps;
+            if (this.animTimer >= 1 && gravFrames.run.length > 0) {
+                this.animTimer = 0;
+                this.frameIdx = (this.frameIdx + 1) % gravFrames.run.length;
+                this.sprite.spriteFrame = gravFrames.run[this.frameIdx];
+            } else if (gravFrames.run[0] && gravFrames.run.indexOf(this.sprite.spriteFrame!) < 0) {
+                this.sprite.spriteFrame = gravFrames.run[0];
+            }
+        } else {
+            this.animTimer += dt * 14;
+            if (this.animTimer >= 1 && gravFrames.flip.length > 0) {
+                this.animTimer = 0;
+                this.frameIdx = (this.frameIdx + 1) % gravFrames.flip.length;
+                this.sprite.spriteFrame = gravFrames.flip[this.frameIdx];
+            } else if (gravFrames.flip[0] && gravFrames.flip.indexOf(this.sprite.spriteFrame!) < 0) {
+                this.sprite.spriteFrame = gravFrames.flip[0];
+            }
+        }
+    }
+
+    private updateHeavyMech(dt: number, scrollSpeed: number): void {
+        const spec = VEHICLE_SPECS.mech;
+        const mechFrames = this.skinBundle.vehicles.mech;
+        this.node.setScale(1, 1, 1);
+        const wasGrounded = this.isGrounded;
+        const mechFloorY = GameConfig.FLOOR_Y + spec.floorOffsetY;
+        const mechCeilY = GameConfig.CEILING_Y - spec.ceilOffsetY;
+
+        let accel = -2450;
+        if (this.isThrusting) {
+            accel += 5100;
+        }
+        this.vy += accel * dt;
+        this.vy = Math.max(-860, Math.min(640, this.vy));
+
+        let ny = this.node.position.y + this.vy * dt;
+        if (ny <= mechFloorY) {
+            ny = mechFloorY;
+            if (!wasGrounded && this.vy < -180) {
+                // Dramatic heavy mech ground-slam spark spray + thud + micro-shake!
+                this.spawnMechGroundSlamSparks(GameConfig.HERO_X, GameConfig.FLOOR_Y + 10);
+                this.assets.playSfx('sfx_debris_fall', 0.55);
+                this.assets.playSfx('sfx_hit', 0.42);
+                if (this.onHeavyLand) this.onHeavyLand();
+            }
+            this.vy = 0;
+            this.isGrounded = true;
+        } else {
+            this.isGrounded = false;
+        }
+        if (ny >= mechCeilY) {
+            ny = mechCeilY;
+            if (this.vy > 0) this.vy = 0;
+        }
+
+        this.node.setPosition(GameConfig.HERO_X + spec.xOffset, ny, 0);
+        this.node.setRotationFromEuler(0, 0, this.isGrounded ? 0 : Math.max(-8, Math.min(8, -this.vy * 0.011)));
+
+        // Hover jet thruster particles + dedicated mech thruster roar & heavy incendiary flame-shell barrage!
+        if (this.isThrusting) {
+            this.mechThrusterTimer -= dt;
+            if (this.mechThrusterTimer <= 0) {
+                this.mechThrusterTimer = 0.026;
+                this.spawnMechThrusterPlume(GameConfig.HERO_X - 54, ny - 16);
+            }
+            if (this.mechThrusterSfxCooldown <= 0) {
+                this.assets.playSfx('sfx_mech_thruster', 0.42);
+                this.mechThrusterSfxCooldown = 0.155;
+            }
+            this.bulletCooldown -= dt;
+            if (this.bulletCooldown <= 0) {
+                this.spawnMechShells();
+                this.bulletCooldown = 0.085;
+            }
+            if (this.fireSfxCooldown <= 0) {
+                this.assets.playSfx('sfx_mech_cannon', 0.46);
+                this.fireSfxCooldown = 0.135;
+            }
+        }
+
+        // Skin-bound Heavy Mech animations (roaring hover vs heavy bipedal stomp!)
+        if (this.isThrusting || !this.isGrounded) {
+            const fps = this.isThrusting ? 16 : 8;
+            this.animTimer += dt * fps;
+            if (this.animTimer >= 1 && mechFrames.fly.length > 0) {
+                this.animTimer = 0;
+                this.frameIdx = (this.frameIdx + 1) % mechFrames.fly.length;
+                this.sprite.spriteFrame = mechFrames.fly[this.frameIdx];
+            } else if (mechFrames.fly[0] && mechFrames.fly.indexOf(this.sprite.spriteFrame!) < 0) {
+                this.sprite.spriteFrame = mechFrames.fly[0];
+            }
+        } else {
+            const fps = 7 + (scrollSpeed - GameConfig.BASE_SPEED) * 0.012;
+            this.animTimer += dt * fps;
+            if (this.animTimer >= 1 && mechFrames.walk.length > 0) {
+                this.animTimer = 0;
+                this.frameIdx = (this.frameIdx + 1) % mechFrames.walk.length;
+                this.sprite.spriteFrame = mechFrames.walk[this.frameIdx];
+            } else if (mechFrames.walk[0] && mechFrames.walk.indexOf(this.sprite.spriteFrame!) < 0) {
+                this.sprite.spriteFrame = mechFrames.walk[0];
+            }
+        }
+    }
+
+    private updateSpringBoots(dt: number, _scrollSpeed: number): void {
+        const spec = VEHICLE_SPECS.boots;
+        const bootsFrames = this.skinBundle.vehicles.boots;
+        const floorY = GameConfig.FLOOR_Y + spec.floorOffsetY;
+        const ceilY = GameConfig.CEILING_Y - spec.ceilOffsetY;
+
+        this.bootsBounceFlash = Math.max(0, this.bootsBounceFlash - dt);
+        this.bootsTapCooldown = Math.max(0, this.bootsTapCooldown - dt);
+
+        // Joyful, high-soaring arcade spring bounce physics!
+        // Holding while rising grants lighter hang-time gravity (-1320) so jumps soar up to ~90% corridor height;
+        // releasing gives crisp arc (-1720 up, -1850 down), and tapping anytime triggers an immediate high spring leap!
+        let accel = -1850;
+        if (this.vy > 0) {
+            accel = this.isThrusting ? -1320 : -1720;
+        }
+        this.vy += accel * dt;
+        this.vy = Math.max(-960, Math.min(1340, this.vy));
+
+        let ny = this.node.position.y + this.vy * dt;
+        if (ny <= floorY) {
+            ny = floorY;
+            // Energetic floor auto-rebound (~80-88% of corridor height even without tapping!)
+            this.vy = this.isThrusting ? 1200 : 1140;
+            this.isGrounded = false;
+            this.bootsBounceFlash = 0.2;
+            this.assets.playSfx('sfx_spring_boing', 0.48);
+            this.spawnColoredSparks(GameConfig.HERO_X, GameConfig.FLOOR_Y + 12, 7, COLOR_BOOTS_SPARK);
+        } else {
+            this.isGrounded = false;
+        }
+        if (ny >= ceilY) {
+            ny = ceilY;
+            if (this.vy > 0) this.vy = -120;
+        }
+
+        const squash = this.bootsBounceFlash > 0 ? 1 + this.bootsBounceFlash * 0.9 : 1;
+        this.node.setScale(1 / Math.sqrt(squash), squash, 1);
+        this.node.setPosition(GameConfig.HERO_X + spec.xOffset, ny, 0);
+        this.node.setRotationFromEuler(0, 0, Math.max(-14, Math.min(14, -this.vy * 0.014)));
+
+        if (bootsFrames.integrated) {
+            if (this.vy > 0 && bootsFrames.jump) {
+                this.sprite.spriteFrame = bootsFrames.jump;
+            } else if (bootsFrames.run.length > 0) {
+                this.sprite.spriteFrame = bootsFrames.run[0];
+            }
+        } else if (this.vy > 0 && this.skinBundle.fly[0]) {
+            this.sprite.spriteFrame = this.skinBundle.fly[0];
+        } else if (this.skinBundle.fall) {
+            this.sprite.spriteFrame = this.skinBundle.fall;
+        }
+    }
+
+    /** 凶猛机车: Harley cruiser driving on floor, blasting red exhaust flame; tap when grounded to jump 50% corridor height! */
+    private updateHarleyBike(dt: number, scrollSpeed: number): void {
+        const spec = VEHICLE_SPECS.bike;
+        const bikeFrames = this.skinBundle.vehicles.bike;
+        this.node.setScale(1, 1, 1);
+        const wasGrounded = this.isGrounded;
+        const floorY = GameConfig.FLOOR_Y + spec.floorOffsetY;
+        const ceilY = GameConfig.CEILING_Y - spec.ceilOffsetY;
+
+        this.vy += -2000 * dt;
+        this.vy = Math.max(-960, Math.min(1080, this.vy));
+        let ny = this.node.position.y + this.vy * dt;
+        if (ny <= floorY) {
+            ny = floorY;
+            if (!wasGrounded && this.vy < -200) {
+                this.spawnColoredSparks(GameConfig.HERO_X, GameConfig.FLOOR_Y + 10, 8, COLOR_BIKE_FLAME);
+                this.assets.playSfx('sfx_hit', 0.35);
+            }
+            this.vy = 0;
+            this.isGrounded = true;
+        } else {
+            this.isGrounded = false;
+        }
+        if (ny >= ceilY) {
+            ny = ceilY;
+            if (this.vy > 0) this.vy = 0;
+        }
+
+        this.node.setPosition(GameConfig.HERO_X + spec.xOffset, ny, 0);
+        const tilt = this.isGrounded ? 0 : Math.max(-14, Math.min(20, this.vy * 0.02));
+        this.node.setRotationFromEuler(0, 0, tilt);
+
+        // Continuous blazing twin-pipe exhaust flames + high-speed rear tire road sparks + Harley exhaust roar!
+        this.vehFxTimer -= dt;
+        if (this.vehFxTimer <= 0) {
+            this.vehFxTimer = 0.022;
+            const pipeY = ny - (Math.random() < 0.5 ? 20 : 30) + (Math.random() - 0.5) * 6;
+            const fNode = this.assets.acquireSpriteNode(
+                POOL_SPARK,
+                'BikeFlame',
+                Math.random() < 0.5 ? 'jet_magma_muzzle_0' : 'jet_magma_muzzle_1',
+                this.fxRoot,
+                38,
+                38
+            );
+            fNode.setPosition(GameConfig.HERO_X - 88, pipeY, 0);
+            fNode.getComponent(Sprite)!.color = Math.random() < 0.7 ? COLOR_BIKE_FLAME : COLOR_MECH_SHELL;
             this.sparks.push({
                 node: fNode,
-                vx: (Math.random() - 0.5) * 60 - 60,
-                vy: -240 - Math.random() * 100,
+                vx: -460 - Math.random() * 210,
+                vy: (Math.random() - 0.5) * 52,
                 life: 0,
-                maxLife: 0.14,
+                maxLife: 0.16,
                 gravity: 0,
+                spinSpeed: 220,
+            });
+            // Crisp rear-tire asphalt friction sparks when cruising on the lab floor!
+            if (this.isGrounded && Math.random() < 0.42) {
+                const tSpark = this.assets.acquireSpriteNode(
+                    POOL_SPARK,
+                    'BikeTireSpark',
+                    Math.random() < 0.5 ? 'jet_classic_spark_0' : 'jet_classic_spark_1',
+                    this.fxRoot,
+                    22,
+                    22
+                );
+                tSpark.setPosition(GameConfig.HERO_X - 54 + (Math.random() - 0.5) * 12, GameConfig.FLOOR_Y + 8, 0);
+                tSpark.getComponent(Sprite)!.color = COLOR_MECH_SHELL;
+                this.sparks.push({
+                    node: tSpark,
+                    vx: -340 - Math.random() * 180,
+                    vy: 90 + Math.random() * 130,
+                    life: 0,
+                    maxLife: 0.18,
+                    gravity: -920,
+                    spinSpeed: -360,
+                });
+            }
+        }
+        // Continuous roaring Harley V-Twin + fiery tailpipe exhaust SFX while riding (both grounded & airborne)!
+        if (this.vehSfxCooldown <= 0) {
+            this.assets.playSfx('sfx_veh_bike_loop', 0.42);
+            this.vehSfxCooldown = 0.165;
+        }
+
+        if (!this.isGrounded && bikeFrames.jump) {
+            this.sprite.spriteFrame = bikeFrames.jump;
+        } else if (bikeFrames.drive.length > 0) {
+            const fps = 12 + (scrollSpeed - GameConfig.BASE_SPEED) * 0.016;
+            this.animTimer += dt * fps;
+            if (this.animTimer >= 1) {
+                this.animTimer = 0;
+                this.frameIdx = (this.frameIdx + 1) % bikeFrames.drive.length;
+                this.sprite.spriteFrame = bikeFrames.drive[this.frameIdx];
+            } else if (bikeFrames.drive.indexOf(this.sprite.spriteFrame!) < 0) {
+                this.sprite.spriteFrame = bikeFrames.drive[0];
+            }
+        }
+    }
+
+    /** 怪兽卡车: Cthulhu-octopus monster truck; tap when grounded to jump 50% corridor height with heavy stomp! */
+    private updateMonsterTruck(dt: number, scrollSpeed: number): void {
+        const spec = VEHICLE_SPECS.truck;
+        const truckFrames = this.skinBundle.vehicles.truck;
+        this.node.setScale(1, 1, 1);
+        const wasGrounded = this.isGrounded;
+        const floorY = GameConfig.FLOOR_Y + spec.floorOffsetY;
+        const ceilY = GameConfig.CEILING_Y - spec.ceilOffsetY;
+
+        this.vy += -2000 * dt;
+        this.vy = Math.max(-960, Math.min(1080, this.vy));
+        let ny = this.node.position.y + this.vy * dt;
+        if (ny <= floorY) {
+            ny = floorY;
+            if (!wasGrounded && this.vy < -220) {
+                this.spawnMechGroundSlamSparks(GameConfig.HERO_X, GameConfig.FLOOR_Y + 10);
+                this.assets.playSfx('sfx_debris_fall', 0.48);
+                if (this.onHeavyLand) this.onHeavyLand();
+            }
+            this.vy = 0;
+            this.isGrounded = true;
+        } else {
+            this.isGrounded = false;
+        }
+        if (ny >= ceilY) {
+            ny = ceilY;
+            if (this.vy > 0) this.vy = 0;
+        }
+
+        this.node.setPosition(GameConfig.HERO_X + spec.xOffset, ny, 0);
+        const tilt = this.isGrounded ? 0 : Math.max(-12, Math.min(16, this.vy * 0.017));
+        this.node.setRotationFromEuler(0, 0, tilt);
+
+        this.vehFxTimer -= dt;
+        if (this.vehFxTimer <= 0) {
+            this.vehFxTimer = 0.065;
+            // Eldritch emerald-teal & violet Cthulhu spore/slime energy motes drifting off roof monster!
+            const mNode = this.assets.acquireSpriteNode(
+                POOL_SPARK,
+                'CthulhuMote',
+                Math.random() < 0.5 ? 'jet_plasma_spark_0' : 'spark_1',
+                this.fxRoot,
+                26,
+                26
+            );
+            mNode.setPosition(GameConfig.HERO_X + (Math.random() - 0.5) * 90, ny + 26 + Math.random() * 34, 0);
+            mNode.getComponent(Sprite)!.color = Math.random() < 0.65 ? COLOR_BOOTS_SPARK : COLOR_GRAVITY_SPARK;
+            this.sparks.push({
+                node: mNode,
+                vx: -260 - Math.random() * 140,
+                vy: 40 + (Math.random() - 0.5) * 90,
+                life: 0,
+                maxLife: 0.28,
+                gravity: -160,
+                spinSpeed: 240,
+            });
+            // Rear vertical exhaust stack sparks & floor tire kick-up sparks!
+            if (this.isGrounded) {
+                this.spawnColoredSparks(GameConfig.HERO_X - 58, GameConfig.FLOOR_Y + 10, 2, COLOR_MECH_SHELL);
+            }
+        }
+        if (this.vehSfxCooldown <= 0) {
+            this.assets.playSfx('sfx_veh_truck_roar', 0.24);
+            this.vehSfxCooldown = 1.1;
+        }
+
+        if (!this.isGrounded && truckFrames.jump) {
+            this.sprite.spriteFrame = truckFrames.jump;
+        } else if (truckFrames.drive.length > 0) {
+            const fps = 9 + (scrollSpeed - GameConfig.BASE_SPEED) * 0.012;
+            this.animTimer += dt * fps;
+            if (this.animTimer >= 1) {
+                this.animTimer = 0;
+                this.frameIdx = (this.frameIdx + 1) % truckFrames.drive.length;
+                this.sprite.spriteFrame = truckFrames.drive[this.frameIdx];
+            } else if (truckFrames.drive.indexOf(this.sprite.spriteFrame!) < 0) {
+                this.sprite.spriteFrame = truckFrames.drive[0];
+            }
+        }
+    }
+
+    /** 无敌飞龙: Undulating flying dragon with hero seated on head; press/hold to climb, release to descend smoothly! */
+    private updateFlyingDragon(dt: number, _scrollSpeed: number): void {
+        const spec = VEHICLE_SPECS.dragon;
+        const dragonFrames = this.skinBundle.vehicles.dragon;
+        this.node.setScale(1, 1, 1);
+        const floorY = GameConfig.FLOOR_Y + spec.floorOffsetY;
+        const ceilY = GameConfig.CEILING_Y - spec.ceilOffsetY;
+
+        const accel = this.isThrusting ? 2350 : -1950;
+        this.vy += accel * dt;
+        this.vy = Math.max(-540, Math.min(560, this.vy));
+
+        let ny = this.node.position.y + this.vy * dt;
+        if (ny <= floorY) {
+            ny = floorY;
+            if (this.vy < 0) this.vy = 0;
+        }
+        if (ny >= ceilY) {
+            ny = ceilY;
+            if (this.vy > 0) this.vy = 0;
+        }
+        this.isGrounded = false;
+
+        const dragonX = GameConfig.HERO_X + spec.xOffset;
+        this.node.setPosition(dragonX, ny, 0);
+        const pitch = Math.max(-18, Math.min(18, this.vy * 0.032));
+        this.node.setRotationFromEuler(0, 0, pitch);
+
+        // Majestic turquoise wind-ribbon slipstream & golden draconic embers streaming along the 2x-length dragon!
+        this.vehFxTimer -= dt;
+        if (this.vehFxTimer <= 0) {
+            this.vehFxTimer = 0.036;
+            const isWindRibbon = Math.random() < 0.52;
+            const sNode = this.assets.acquireSpriteNode(
+                POOL_SPARK,
+                isWindRibbon ? 'DragonWind' : 'DragonAura',
+                isWindRibbon ? 'fx_wind_streak' : Math.random() < 0.5 ? 'jet_classic_spark_0' : 'jet_magma_spark_1',
+                this.fxRoot,
+                isWindRibbon ? 96 : 34,
+                isWindRibbon ? 18 : 34
+            );
+            const emitX = isWindRibbon ? dragonX + 70 + (Math.random() - 0.5) * 120 : dragonX - 198;
+            const emitY = ny + (Math.random() - 0.5) * (isWindRibbon ? 72 : 30);
+            sNode.setPosition(emitX, emitY, 0);
+            sNode.getComponent(Sprite)!.color = isWindRibbon ? COLOR_PLASMA_SPARK : COLOR_DRAGON_AURA;
+            this.sparks.push({
+                node: sNode,
+                vx: isWindRibbon ? -560 - Math.random() * 220 : -260 - Math.random() * 140,
+                vy: (Math.random() - 0.5) * (isWindRibbon ? 55 : 90),
+                life: 0,
+                maxLife: isWindRibbon ? 0.22 : 0.26,
+                gravity: 0,
+                spinSpeed: isWindRibbon ? 0 : 280,
+            });
+        }
+
+        if (dragonFrames.fly.length > 0) {
+            this.animTimer += dt * (this.isThrusting ? 11 : 7);
+            if (this.animTimer >= 1) {
+                this.animTimer = 0;
+                this.frameIdx = (this.frameIdx + 1) % dragonFrames.fly.length;
+                this.sprite.spriteFrame = dragonFrames.fly[this.frameIdx];
+            } else if (dragonFrames.fly.indexOf(this.sprite.spriteFrame!) < 0) {
+                this.sprite.spriteFrame = dragonFrames.fly[0];
+            }
+        }
+    }
+
+    /** Supersonic Green Wind-Vortex ("绿色风遁·破空") razor air-slice streaks & expanding Mach wake rings! */
+    private spawnGreenWindDashFx(x: number, y: number): void {
+        // High-velocity razor-sharp air-slicing slipstream lines peeling back off the Mach cone!
+        for (let k = 0; k < 2; k++) {
+            const side = k === 0 ? 1 : -1;
+            const wNode = this.assets.acquireSpriteNode(POOL_SPARK, 'GreenWind', 'fx_wind_streak', this.fxRoot, 144, 24);
+            wNode.setPosition(x + 28 + (Math.random() - 0.5) * 28, y + side * (22 + Math.random() * 44), 0);
+            wNode.getComponent(Sprite)!.color = COLOR_WHITE;
+            this.sparks.push({
+                node: wNode,
+                vx: -1150 - Math.random() * 380,
+                vy: side * (28 + Math.random() * 45),
+                life: 0,
+                maxLife: 0.18,
+                gravity: 0,
+                spinSpeed: 0,
+            });
+        }
+        // Periodic supersonic emerald Mach shockwave ring left in the hero's wake!
+        this.windRingTimer += 0.024;
+        if (this.windRingTimer >= 0.095) {
+            this.windRingTimer = 0;
+            const rNode = this.assets.acquireSpriteNode(POOL_SPARK, 'WindMachRing', 'fx_wind_ring', this.fxRoot, 76, 134);
+            rNode.setPosition(x - 16, y, 0);
+            rNode.getComponent(Sprite)!.color = COLOR_WHITE;
+            this.sparks.push({
+                node: rNode,
+                vx: -620,
+                vy: 0,
+                life: 0,
+                maxLife: 0.26,
+                gravity: 0,
+                spinSpeed: 0,
             });
         }
     }
 
-    public spawnImpactSparks(x: number, y: number, count = 3): void {
-        for (let i = 0; i < count; i++) {
-            const frame = i === 0 ? 'spark_0' : 'spark_1';
-            const size = i === 0 ? 32 : 22;
-            const sNode = this.assets.createSpriteNode('FloorSpark', frame, this.fxRoot, size, size);
-            sNode.setPosition(x + (Math.random() - 0.5) * 12, y, 0);
-            if (this.bulletStyle === 'plasma') {
-                sNode.getComponent(Sprite)!.color = new Color(110, 246, 255, 255);
-            } else if (this.bulletStyle === 'rainbow') {
-                sNode.getComponent(Sprite)!.color = RAINBOW_COLORS[Math.floor(Math.random() * RAINBOW_COLORS.length)].clone();
-            }
+    private spawnGravityFlipBurst(x: number, y: number): void {
+        for (let i = 0; i < 10; i++) {
+            const ang = (i / 10) * Math.PI * 2;
+            const isCyan = i % 2 === 0;
+            const sNode = this.assets.acquireSpriteNode(
+                POOL_SPARK,
+                'GravFlipSpark',
+                isCyan ? 'jet_plasma_spark_0' : 'jet_plasma_spark_1',
+                this.fxRoot,
+                isCyan ? 32 : 26,
+                isCyan ? 32 : 26
+            );
+            sNode.setPosition(x + Math.cos(ang) * 20, y + Math.sin(ang) * 14, 0);
+            sNode.getComponent(Sprite)!.color = isCyan ? COLOR_PLASMA_SPARK : COLOR_GRAVITY_SPARK;
             this.sparks.push({
                 node: sNode,
-                vx: (Math.random() - 0.5) * 260,
-                vy: i === 0 ? 45 : 130 + Math.random() * 190,
+                vx: Math.cos(ang) * 280 - 60,
+                vy: Math.sin(ang) * 180,
                 life: 0,
-                maxLife: i === 0 ? 0.12 : 0.22 + Math.random() * 0.12,
+                maxLife: 0.24,
+                gravity: 0,
+                spinSpeed: isCyan ? 340 : -340,
+            });
+        }
+    }
+
+    private spawnMechThrusterPlume(x: number, y: number): void {
+        // Layered rocket exhaust: blazing orange-gold outer plume + occasional hot cyan core spark!
+        const isCore = Math.random() < 0.35;
+        const fNode = this.assets.acquireSpriteNode(
+            POOL_SPARK,
+            'MechJet',
+            isCore ? 'jet_plasma_spark_0' : Math.random() < 0.5 ? 'jet_magma_muzzle_0' : 'jet_magma_muzzle_1',
+            this.fxRoot,
+            isCore ? 26 : 36,
+            isCore ? 26 : 36
+        );
+        fNode.setPosition(x + (Math.random() - 0.5) * 12, y + (Math.random() - 0.5) * 8, 0);
+        fNode.getComponent(Sprite)!.color = isCore ? COLOR_PLASMA_SPARK : COLOR_MAGMA_BULLET;
+        this.sparks.push({
+            node: fNode,
+            vx: -230 + (Math.random() - 0.5) * 70,
+            vy: -340 - Math.random() * 140,
+            life: 0,
+            maxLife: 0.19,
+            gravity: 0,
+            spinSpeed: 220,
+        });
+    }
+
+    private spawnMechGroundSlamSparks(x: number, y: number): void {
+        // Wide bilateral metal spark spray + blazing impact flare on heavy mech stomp!
+        for (let i = 0; i < 12; i++) {
+            const side = i % 2 === 0 ? 1 : -1;
+            const sNode = this.assets.acquireSpriteNode(
+                POOL_SPARK,
+                'MechSlamSpark',
+                i < 4 ? 'jet_classic_spark_0' : 'jet_classic_spark_1',
+                this.fxRoot,
+                i < 4 ? 42 : 28,
+                i < 4 ? 42 : 28
+            );
+            sNode.setPosition(x + side * (16 + Math.random() * 24), y + 4, 0);
+            sNode.getComponent(Sprite)!.color = i < 4 ? COLOR_MUZZLE_FLASH : COLOR_MECH_SHELL;
+            this.sparks.push({
+                node: sNode,
+                vx: side * (160 + Math.random() * 340),
+                vy: 140 + Math.random() * 260,
+                life: 0,
+                maxLife: 0.28 + Math.random() * 0.16,
+                gravity: -1150,
+                spinSpeed: side * 360,
+            });
+        }
+    }
+
+    private spawnHeadStartFlame(x: number, y: number): void {
+        const fNode = this.assets.acquireSpriteNode(
+            POOL_SPARK,
+            'BoostFlame',
+            Math.random() < 0.5 ? 'jet_magma_muzzle_0' : 'jet_magma_muzzle_1',
+            this.fxRoot,
+            46,
+            46
+        );
+        fNode.setPosition(x, y + (Math.random() - 0.5) * 14, 0);
+        fNode.getComponent(Sprite)!.color = COLOR_WHITE;
+        this.sparks.push({
+            node: fNode,
+            vx: -460 - Math.random() * 180,
+            vy: (Math.random() - 0.5) * 90,
+            life: 0,
+            maxLife: 0.18,
+            gravity: 0,
+            spinSpeed: 180,
+        });
+    }
+
+    private spawnMechShells(): void {
+        const muzzleX = this.node.position.x + 64;
+        const muzzleY = this.node.position.y - 4;
+
+        // Blazing heavy rotary gatling muzzle burst
+        const flash = this.assets.acquireSpriteNode(
+            POOL_SPARK,
+            'MechMuzzle',
+            Math.random() < 0.5 ? 'jet_magma_muzzle_0' : 'jet_magma_muzzle_1',
+            this.fxRoot,
+            54,
+            54
+        );
+        flash.setPosition(muzzleX + 6, muzzleY - 4, 0);
+        flash.getComponent(Sprite)!.color = COLOR_WHITE;
+        this.sparks.push({
+            node: flash,
+            vx: 80,
+            vy: -120,
+            life: 0,
+            maxLife: 0.12,
+            gravity: 0,
+            spinSpeed: 260,
+        });
+
+        // Eject heavy golden gatling brass shell casing from breech!
+        if (Math.random() < 0.75) {
+            const shell = this.assets.acquireSpriteNode(POOL_SPARK, 'MechBrassShell', 'jet_classic_shell', this.fxRoot, 24, 24);
+            shell.setPosition(muzzleX - 24, muzzleY + 6, 0);
+            shell.getComponent(Sprite)!.color = COLOR_WHITE;
+            this.sparks.push({
+                node: shell,
+                vx: -120 - Math.random() * 120,
+                vy: 140 + Math.random() * 130,
+                life: 0,
+                maxLife: 0.5,
+                gravity: -1200,
+                spinSpeed: -760,
+            });
+        }
+
+        // Twin blazing heavy incendiary flame shells firing forward-downward
+        const frames = this.jetBulletFrames.magma;
+        for (const spread of [-10, 12]) {
+            const bNode = this.assets.acquireSpriteNode(POOL_BULLET, 'MechShell', 'jet_magma_bullet_0', this.fxRoot, 34, 48);
+            bNode.setPosition(muzzleX + spread * 0.4, muzzleY - 10, 0);
+            bNode.setRotationFromEuler(0, 0, -spread * 0.6);
+            const sp = bNode.getComponent(Sprite)!;
+            sp.color = COLOR_WHITE;
+            this.bullets.push({
+                node: bNode,
+                sprite: sp,
+                frames,
+                animTimer: 0,
+                frameIdx: 0,
+                vx: 140 + spread * 6 + (Math.random() - 0.5) * 60,
+                vy: -960 - Math.random() * 180,
+                life: 0,
+                maxLife: 0.72,
+                style: 'magma',
+                isMechShell: true,
+            });
+        }
+    }
+
+    private spawnColoredSparks(x: number, y: number, count: number, color: Color): void {
+        for (let i = 0; i < count; i++) {
+            const sNode = this.assets.acquireSpriteNode(
+                POOL_SPARK,
+                'VehSpark',
+                i % 2 === 0 ? 'spark_0' : 'spark_1',
+                this.fxRoot,
+                28,
+                28
+            );
+            sNode.setPosition(x + (Math.random() - 0.5) * 20, y + (Math.random() - 0.5) * 16, 0);
+            sNode.getComponent(Sprite)!.color = color;
+            this.sparks.push({
+                node: sNode,
+                vx: (Math.random() - 0.5) * 320,
+                vy: (Math.random() - 0.2) * 260,
+                life: 0,
+                maxLife: 0.24 + Math.random() * 0.12,
+                gravity: -900,
+                spinSpeed: (Math.random() - 0.5) * 420,
+            });
+        }
+    }
+
+    private updateVehicleVisuals(_dt: number): void {
+        // Legacy spring-boots Graphics fallback ONLY runs until skin-bound integrated boots art is registered!
+        if (this.vehicle !== 'boots' || this.isDead || this.skinBundle.vehicles.boots.integrated) {
+            if (this.vehicleDrawn) {
+                this.vehicleGfx.clear();
+                this.vehicleDrawn = false;
+            }
+            return;
+        }
+        const g = this.vehicleGfx;
+        g.clear();
+        this.vehicleDrawn = true;
+
+        // Neon spring-loaded boots below hero feet + visible coil springs
+        g.lineWidth = 4;
+        g.strokeColor = COLOR_VEH_BOOTS_STROKE;
+        g.fillColor = COLOR_VEH_BOOTS_FILL;
+        g.moveTo(-18, -32);
+        g.lineTo(-26, -42);
+        g.lineTo(-10, -48);
+        g.lineTo(-24, -56);
+        g.moveTo(12, -32);
+        g.lineTo(4, -42);
+        g.lineTo(20, -48);
+        g.lineTo(6, -56);
+        g.stroke();
+        g.roundRect(-32, -62, 26, 12, 4);
+        g.roundRect(0, -62, 26, 12, 4);
+        g.fill();
+        g.stroke();
+    }
+
+    private playJetpackFireSfx(): void {
+        if (this.bulletStyle === 'classic') {
+            this.assets.playSfx('sfx_gun_fire', 0.42);
+            this.fireSfxCooldown = 0.082;
+        } else if (this.bulletStyle === 'plasma') {
+            this.assets.playSfx('sfx_jet_plasma', 0.44);
+            this.fireSfxCooldown = 0.095;
+        } else if (this.bulletStyle === 'magma') {
+            this.assets.playSfx('sfx_jet_magma', 0.48);
+            this.fireSfxCooldown = 0.105;
+        } else {
+            this.assets.playSfx('sfx_jet_rainbow', 0.42);
+            this.fireSfxCooldown = 0.105;
+        }
+    }
+
+    private playFloorImpactSfx(style: BulletStyle = this.bulletStyle, isMechShell = false): void {
+        if (this.floorSfxCooldown > 0) return;
+        if (isMechShell) {
+            this.assets.playSfx('sfx_mech_impact', 0.44);
+            this.floorSfxCooldown = 0.09;
+            return;
+        }
+        if (style === 'classic') {
+            // Punchy rapid-fire machine-gun bullet kinetic impact on lab floor!
+            this.assets.playSfx('sfx_shell_ding', 0.46);
+            this.floorSfxCooldown = 0.055;
+        } else if (style === 'plasma') {
+            this.assets.playSfx('sfx_spark_plasma', 0.38);
+            this.floorSfxCooldown = 0.082;
+        } else if (style === 'magma') {
+            this.assets.playSfx('sfx_spark_magma', 0.42);
+            this.floorSfxCooldown = 0.092;
+        } else {
+            this.assets.playSfx('sfx_spark_rainbow', 0.34);
+            this.floorSfxCooldown = 0.095;
+        }
+    }
+
+    private updateMuzzleFlash(dt: number, active: boolean): void {
+        if (!active) {
+            if (this.muzzleNode.active) this.muzzleNode.active = false;
+            return;
+        }
+        const frames = this.jetMuzzleFrames[this.bulletStyle];
+        if (!frames || frames.length === 0) return;
+
+        this.muzzleNode.active = true;
+        this.muzzleAnimTimer += dt * 22;
+        if (this.muzzleAnimTimer >= 1) {
+            this.muzzleAnimTimer = 0;
+            this.muzzleFrameIdx = (this.muzzleFrameIdx + 1) % frames.length;
+        }
+        this.muzzleSprite.spriteFrame = frames[this.muzzleFrameIdx];
+        this.muzzleSprite.color = COLOR_WHITE;
+
+        const size = this.bulletStyle === 'magma' ? 80 : this.bulletStyle === 'rainbow' ? 74 : 68;
+        this.muzzleUi.setContentSize(size, size);
+        const pulse = 0.9 + Math.random() * 0.25;
+        this.muzzleNode.setScale(pulse, pulse, 1);
+        this.muzzleNode.setPosition(-18 + (Math.random() - 0.5) * 4, -38 + (Math.random() - 0.5) * 4, 0);
+        this.muzzleNode.setRotationFromEuler(0, 0, (Math.random() - 0.5) * 28);
+    }
+
+    private advanceRunAnim(dt: number, fps: number): void {
+        this.animTimer += dt * fps;
+        if (this.animTimer >= 1 && this.skinBundle.run.length > 0) {
+            this.animTimer = 0;
+            this.frameIdx = (this.frameIdx + 1) % this.skinBundle.run.length;
+            this.sprite.spriteFrame = this.skinBundle.run[this.frameIdx];
+        }
+    }
+
+    private spawnJetpackBullet(): void {
+        const style = this.bulletStyle;
+        const px = this.node.position.x - 16 + (Math.random() * 14 - 7);
+        const py = this.node.position.y - 32;
+
+        const frames = this.jetBulletFrames[style];
+        const bw = style === 'magma' ? 40 : style === 'rainbow' ? 36 : style === 'plasma' ? 32 : 28;
+        const bh = style === 'magma' ? 54 : style === 'rainbow' ? 48 : style === 'plasma' ? 48 : 44;
+        const frameKey = `jet_${style}_bullet_${this.rainbowIdx % 2}`;
+        this.rainbowIdx++;
+
+        const bNode = this.assets.acquireSpriteNode(POOL_BULLET, 'JetBullet', frameKey, this.fxRoot, bw, bh);
+        bNode.setPosition(px, py, 0);
+        const sp = bNode.getComponent(Sprite)!;
+        sp.color = COLOR_WHITE;
+
+        const vx = (Math.random() - 0.5) * (style === 'magma' ? 120 : 160) - 28;
+        const vy = style === 'plasma' ? -1040 - Math.random() * 200 : style === 'magma' ? -840 - Math.random() * 180 : -920 - Math.random() * 220;
+        const angleDeg = Math.atan2(vx, -vy) * (180 / Math.PI);
+        bNode.setRotationFromEuler(0, 0, angleDeg);
+
+        this.bullets.push({
+            node: bNode,
+            sprite: sp,
+            frames,
+            animTimer: 0,
+            frameIdx: this.rainbowIdx % Math.max(1, frames.length),
+            vx,
+            vy,
+            life: 0,
+            maxLife: 0.78,
+            style,
+        });
+
+        // Style-specific secondary thruster exhaust FX!
+        if (style === 'classic') {
+            // Eject spinning golden brass shell casing sideways-back!
+            if (Math.random() < 0.72) {
+                const shell = this.assets.acquireSpriteNode(POOL_SPARK, 'BrassShell', 'jet_classic_shell', this.fxRoot, 22, 22);
+                shell.setPosition(px - 6, py + 8, 0);
+                shell.getComponent(Sprite)!.color = COLOR_WHITE;
+                this.sparks.push({
+                    node: shell,
+                    vx: -140 - Math.random() * 140,
+                    vy: 90 + Math.random() * 130,
+                    life: 0,
+                    maxLife: 0.55,
+                    gravity: -1250,
+                    spinSpeed: -720 - Math.random() * 360,
+                });
+            }
+        } else if (style === 'plasma') {
+            // Crackling cyan ion ring puff behind exhaust
+            if (Math.random() < 0.7) {
+                const ion = this.assets.acquireSpriteNode(
+                    POOL_SPARK,
+                    'PlasmaIon',
+                    Math.random() < 0.5 ? 'jet_plasma_spark_0' : 'jet_plasma_spark_1',
+                    this.fxRoot,
+                    30,
+                    30
+                );
+                ion.setPosition(px, py - 4, 0);
+                ion.getComponent(Sprite)!.color = COLOR_WHITE;
+                this.sparks.push({
+                    node: ion,
+                    vx: (Math.random() - 0.5) * 90 - 60,
+                    vy: -260 - Math.random() * 120,
+                    life: 0,
+                    maxLife: 0.17,
+                    gravity: 0,
+                    spinSpeed: 320,
+                });
+            }
+        } else if (style === 'rainbow') {
+            // Sparkling prism star particles fluttering off the neon stream
+            const star = this.assets.acquireSpriteNode(
+                POOL_SPARK,
+                'RainbowStar',
+                Math.random() < 0.5 ? 'jet_rainbow_spark_0' : 'jet_rainbow_spark_1',
+                this.fxRoot,
+                32,
+                32
+            );
+            star.setPosition(px + (Math.random() - 0.5) * 16, py - 2, 0);
+            star.getComponent(Sprite)!.color = COLOR_WHITE;
+            this.sparks.push({
+                node: star,
+                vx: (Math.random() - 0.5) * 150 - 70,
+                vy: -220 - Math.random() * 140,
+                life: 0,
+                maxLife: 0.24,
+                gravity: -180,
+                spinSpeed: 420,
+            });
+        } else if (style === 'magma') {
+            // Roaring flame plume & embers billowing out of the magma nozzle
+            const plume = this.assets.acquireSpriteNode(
+                POOL_SPARK,
+                'MagmaPlume',
+                Math.random() < 0.5 ? 'jet_magma_muzzle_0' : 'jet_magma_muzzle_1',
+                this.fxRoot,
+                38,
+                38
+            );
+            plume.setPosition(px + (Math.random() - 0.5) * 10, py - 6, 0);
+            plume.getComponent(Sprite)!.color = COLOR_WHITE;
+            this.sparks.push({
+                node: plume,
+                vx: (Math.random() - 0.5) * 90 - 80,
+                vy: -280 - Math.random() * 120,
+                life: 0,
+                maxLife: 0.2,
+                gravity: 60,
+                spinSpeed: (Math.random() - 0.5) * 260,
+            });
+        }
+    }
+
+    public spawnImpactSparks(x: number, y: number, count = 3, style: BulletStyle = this.bulletStyle): void {
+        for (let i = 0; i < count; i++) {
+            const frame = `jet_${style}_spark_${i % 2}`;
+            const baseSize = style === 'magma' ? 42 : style === 'rainbow' ? 38 : 34;
+            const size = i === 0 ? baseSize : Math.round(baseSize * 0.72);
+            const sNode = this.assets.acquireSpriteNode(POOL_SPARK, 'FloorSpark', frame, this.fxRoot, size, size);
+            sNode.setPosition(x + (Math.random() - 0.5) * 16, y, 0);
+            sNode.getComponent(Sprite)!.color = COLOR_WHITE;
+            this.sparks.push({
+                node: sNode,
+                vx: (Math.random() - 0.5) * (style === 'magma' ? 320 : 280),
+                vy: i === 0 ? 55 : 140 + Math.random() * 210,
+                life: 0,
+                maxLife: i === 0 ? 0.16 : 0.24 + Math.random() * 0.14,
                 gravity: i === 0 ? 0 : -1100,
+                spinSpeed: (Math.random() - 0.5) * 520,
             });
         }
     }
@@ -448,29 +1936,43 @@ export class HeroController {
         for (let i = this.bullets.length - 1; i >= 0; i--) {
             const b = this.bullets[i];
             b.life += dt;
+            if (b.frames.length > 1) {
+                b.animTimer += dt * 20;
+                if (b.animTimer >= 1) {
+                    b.animTimer = 0;
+                    b.frameIdx = (b.frameIdx + 1) % b.frames.length;
+                    b.sprite.spriteFrame = b.frames[b.frameIdx];
+                }
+            }
             const nx = b.node.position.x + (b.vx - scrollSpeed * 0.12) * dt;
             const ny = b.node.position.y + b.vy * dt;
             b.node.setPosition(nx, ny, 0);
 
             const hitPos = onCheckScientistHit(nx, ny);
             if (hitPos) {
-                this.spawnImpactSparks(hitPos.x, hitPos.y, 4);
+                this.spawnImpactSparks(hitPos.x, hitPos.y, 4, b.style);
                 this.assets.playSfx('sfx_hit', 0.35);
-                b.node.destroy();
+                b.sprite.color = COLOR_WHITE;
+                b.node.setRotationFromEuler(0, 0, 0);
+                this.assets.releaseSpriteNode(POOL_BULLET, b.node, 96);
                 this.bullets.splice(i, 1);
                 continue;
             }
 
             if (ny <= GameConfig.FLOOR_Y + 8) {
-                this.spawnImpactSparks(nx, GameConfig.FLOOR_Y + 10, 3);
-                this.playFloorImpactSfx();
-                b.node.destroy();
+                this.spawnImpactSparks(nx, GameConfig.FLOOR_Y + 12, 3, b.style);
+                this.playFloorImpactSfx(b.style, !!b.isMechShell);
+                b.sprite.color = COLOR_WHITE;
+                b.node.setRotationFromEuler(0, 0, 0);
+                this.assets.releaseSpriteNode(POOL_BULLET, b.node, 96);
                 this.bullets.splice(i, 1);
                 continue;
             }
 
             if (b.life >= b.maxLife) {
-                b.node.destroy();
+                b.sprite.color = COLOR_WHITE;
+                b.node.setRotationFromEuler(0, 0, 0);
+                this.assets.releaseSpriteNode(POOL_BULLET, b.node, 96);
                 this.bullets.splice(i, 1);
             }
         }
@@ -483,39 +1985,124 @@ export class HeroController {
             let ny = s.node.position.y + s.vy * dt;
             if (ny < GameConfig.FLOOR_Y + 4 && s.gravity < 0) {
                 ny = GameConfig.FLOOR_Y + 4;
-                s.vy = -s.vy * 0.35;
+                s.vy = -s.vy * 0.42;
             }
             s.node.setPosition(nx, ny, 0);
-            const scale = Math.max(0.2, 1 - s.life / s.maxLife);
+            if (s.spinSpeed !== 0) {
+                const curZ = s.node.eulerAngles.z;
+                s.node.setRotationFromEuler(0, 0, curZ + s.spinSpeed * dt);
+            }
+            const scale = Math.max(0.22, 1 - s.life / s.maxLife);
             s.node.setScale(scale, scale, 1);
 
             if (s.life >= s.maxLife) {
-                s.node.destroy();
+                const sp = s.node.getComponent(Sprite);
+                if (sp) sp.color = COLOR_WHITE;
+                s.node.setRotationFromEuler(0, 0, 0);
+                this.assets.releaseSpriteNode(POOL_SPARK, s.node, 160);
                 this.sparks.splice(i, 1);
             }
         }
     }
 
     private updateAuras(dt: number): void {
-        this.auraPulse += dt * 6;
-        this.shieldGfx.clear();
-        if (this.hasShield && !this.isDead) {
-            const r = 56 + Math.sin(this.auraPulse) * 4;
-            this.shieldGfx.lineWidth = 4;
-            this.shieldGfx.strokeColor = new Color(72, 238, 255, 220);
-            this.shieldGfx.fillColor = new Color(64, 224, 248, 36);
-            this.shieldGfx.circle(0, 0, r);
-            this.shieldGfx.fill();
-            this.shieldGfx.stroke();
+        const showShield = (this.hasShield || this.headStartActive || this.greenDashActive || this.timeStopTimer > 0) && !this.isDead;
+        const showMagnet = this.magnetTimer > 0 && !this.isDead;
+
+        if (showShield || this.shieldAuraDrawn) {
+            this.auraPulse += dt * 6;
         }
 
-        this.magnetGfx.clear();
-        if (this.magnetTimer > 0 && !this.isDead) {
-            const r = 64 + Math.cos(this.auraPulse * 1.4) * 5;
-            this.magnetGfx.lineWidth = 3;
-            this.magnetGfx.strokeColor = new Color(255, 196, 64, 180);
-            this.magnetGfx.circle(0, 0, r);
-            this.magnetGfx.stroke();
+        const spec = VEHICLE_SPECS[this.vehicle];
+
+        // Enlarged full-enclosure Energy Shield / Green Dash Barrier / Purple Time-Stop Ring!
+        if (showShield) {
+            this.shieldGfx.clear();
+            const cx = spec.shieldCenterX;
+            const cy = spec.shieldCenterY;
+            const baseR =
+                this.vehicle === 'none' && (this.headStartActive || this.greenDashActive)
+                    ? 84
+                    : spec.shieldRadius;
+            const r = baseR + Math.sin(this.auraPulse) * 3.5;
+
+            if (this.greenDashActive) {
+                // Glowing emerald wind-barrier sphere!
+                this.shieldGfx.lineWidth = 5.5;
+                this.shieldGfx.strokeColor = COLOR_GREEN_DASH_STROKE;
+                this.shieldGfx.fillColor = COLOR_GREEN_DASH_FILL;
+                this.shieldGfx.circle(cx, cy, r);
+                this.shieldGfx.fill();
+                this.shieldGfx.stroke();
+                this.shieldGfx.lineWidth = 2.5;
+                this.shieldGfx.strokeColor = COLOR_VEH_BOOTS_STROKE;
+                this.shieldGfx.circle(cx, cy, r - 8);
+                this.shieldGfx.stroke();
+            } else if (this.headStartActive) {
+                this.shieldGfx.lineWidth = 5;
+                this.shieldGfx.strokeColor = COLOR_HEADSTART_STROKE;
+                this.shieldGfx.fillColor = COLOR_HEADSTART_FILL;
+                this.shieldGfx.circle(cx, cy, r);
+                this.shieldGfx.fill();
+                this.shieldGfx.stroke();
+            } else if (this.hasShield) {
+                this.shieldGfx.lineWidth = 4.5;
+                this.shieldGfx.strokeColor = COLOR_SHIELD_STROKE;
+                this.shieldGfx.fillColor = COLOR_SHIELD_FILL;
+                this.shieldGfx.circle(cx, cy, r);
+                this.shieldGfx.fill();
+                this.shieldGfx.stroke();
+                this.shieldGfx.lineWidth = 2;
+                this.shieldGfx.strokeColor = COLOR_SHIELD_RIM;
+                this.shieldGfx.circle(cx, cy, r - 6);
+                this.shieldGfx.stroke();
+            }
+
+            // Subtle pulsing purple clock-time halo whenever Time-Stop Chip is active!
+            if (this.timeStopTimer > 0) {
+                const tr = r + 10 + Math.cos(this.auraPulse * 0.7) * 4;
+                this.shieldGfx.lineWidth = 3;
+                this.shieldGfx.strokeColor = COLOR_TIMESTOP_RING;
+                this.shieldGfx.circle(cx, cy, tr);
+                this.shieldGfx.stroke();
+            }
+            this.shieldAuraDrawn = true;
+        } else if (this.shieldAuraDrawn) {
+            this.shieldGfx.clear();
+            this.shieldAuraDrawn = false;
+        }
+
+        // Supersonic Green Wind-Dash Nose Bow-Shock Cone wrapping the hero!
+        if (this.greenDashActive && !this.isDead) {
+            this.windConeNode.active = true;
+            this.windConeAnimTimer += dt * 24;
+            if (this.windConeAnimTimer >= 1 && this.windConeFrames.length > 0) {
+                this.windConeAnimTimer = 0;
+                this.windConeFrameIdx = (this.windConeFrameIdx + 1) % this.windConeFrames.length;
+                this.windConeSprite.spriteFrame = this.windConeFrames[this.windConeFrameIdx];
+            }
+            const pulseX = 1.0 + Math.sin(this.auraPulse * 3.2) * 0.08;
+            const pulseY = 1.0 + Math.cos(this.auraPulse * 2.8) * 0.06;
+            this.windConeNode.setScale(pulseX, pulseY, 1);
+            this.windConeNode.setPosition(spec.windConeX, spec.windConeY, 0);
+        } else if (this.windConeNode.active) {
+            this.windConeNode.active = false;
+        }
+
+        // Handheld U-Shaped Horseshoe Magnet (replaces old yellow ring completely!)
+        if (showMagnet) {
+            this.handMagnetNode.active = true;
+            this.handMagnetAnimTimer += dt * 10;
+            if (this.handMagnetAnimTimer >= 1 && this.handMagnetFrames.length > 0) {
+                this.handMagnetAnimTimer = 0;
+                this.handMagnetFrameIdx = (this.handMagnetFrameIdx + 1) % this.handMagnetFrames.length;
+                this.handMagnetSprite.spriteFrame = this.handMagnetFrames[this.handMagnetFrameIdx];
+            }
+            const mx = spec.magnetX;
+            const my = spec.magnetY + Math.sin(this.auraPulse * 1.3) * 1.5;
+            this.handMagnetNode.setPosition(mx, my, 0);
+        } else if (this.handMagnetNode.active) {
+            this.handMagnetNode.active = false;
         }
     }
 }
