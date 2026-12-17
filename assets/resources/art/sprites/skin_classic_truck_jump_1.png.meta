@@ -1,0 +1,134 @@
+{
+  "ver": "1.0.27",
+  "importer": "image",
+  "imported": true,
+  "uuid": "913624fb-8fb4-4323-bc91-f2076141e69f",
+  "files": [
+    ".json",
+    ".png"
+  ],
+  "subMetas": {
+    "6c48a": {
+      "importer": "texture",
+      "uuid": "913624fb-8fb4-4323-bc91-f2076141e69f@6c48a",
+      "displayName": "skin_classic_truck_jump_1",
+      "id": "6c48a",
+      "name": "texture",
+      "userData": {
+        "wrapModeS": "clamp-to-edge",
+        "wrapModeT": "clamp-to-edge",
+        "imageUuidOrDatabaseUri": "913624fb-8fb4-4323-bc91-f2076141e69f",
+        "isUuid": true,
+        "visible": false,
+        "minfilter": "linear",
+        "magfilter": "linear",
+        "mipfilter": "none",
+        "anisotropy": 0
+      },
+      "ver": "1.0.22",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    },
+    "f9941": {
+      "importer": "sprite-frame",
+      "uuid": "913624fb-8fb4-4323-bc91-f2076141e69f@f9941",
+      "displayName": "skin_classic_truck_jump_1",
+      "id": "f9941",
+      "name": "spriteFrame",
+      "userData": {
+        "trimThreshold": 1,
+        "rotated": false,
+        "offsetX": 0,
+        "offsetY": -6.5,
+        "trimX": 40,
+        "trimY": 19,
+        "width": 344,
+        "height": 295,
+        "rawWidth": 424,
+        "rawHeight": 320,
+        "borderTop": 0,
+        "borderBottom": 0,
+        "borderLeft": 0,
+        "borderRight": 0,
+        "packable": true,
+        "pixelsToUnit": 100,
+        "pivotX": 0.5,
+        "pivotY": 0.5,
+        "meshType": 0,
+        "vertices": {
+          "rawPosition": [
+            -172,
+            -147.5,
+            0,
+            172,
+            -147.5,
+            0,
+            -172,
+            147.5,
+            0,
+            172,
+            147.5,
+            0
+          ],
+          "indexes": [
+            0,
+            1,
+            2,
+            2,
+            1,
+            3
+          ],
+          "uv": [
+            40,
+            301,
+            384,
+            301,
+            40,
+            6,
+            384,
+            6
+          ],
+          "nuv": [
+            0.09433962264150944,
+            0.01875,
+            0.9056603773584906,
+            0.01875,
+            0.09433962264150944,
+            0.940625,
+            0.9056603773584906,
+            0.940625
+          ],
+          "minPos": [
+            -172,
+            -147.5,
+            0
+          ],
+          "maxPos": [
+            172,
+            147.5,
+            0
+          ]
+        },
+        "isUuid": true,
+        "imageUuidOrDatabaseUri": "913624fb-8fb4-4323-bc91-f2076141e69f@6c48a",
+        "atlasUuid": "",
+        "trimType": "auto"
+      },
+      "ver": "1.0.12",
+      "imported": true,
+      "files": [
+        ".json"
+      ],
+      "subMetas": {}
+    }
+  },
+  "userData": {
+    "type": "sprite-frame",
+    "fixAlphaTransparencyArtifacts": false,
+    "hasAlpha": true,
+    "redirect": "913624fb-8fb4-4323-bc91-f2076141e69f@6c48a"
+  }
+}

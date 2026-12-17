@@ -128,6 +128,7 @@ export class HeroController {
     public coinRushTimer = 0;
     public vehicleTimer = 0;
     public invulnTimer = 0;
+    private invulnBlink = false;
     public shieldInvulnDuration = GameConfig.INVULN_AFTER_SHIELD;
     public bulletStyle: BulletStyle = 'classic';
     public vehicle: VehicleType = 'none';
@@ -149,11 +150,15 @@ export class HeroController {
     private muzzleFrameIdx = 0;
     private deathBounceCount = 0;
     private deathTumbleAngle = 0;
+    private deathHazard: HazardKind = 'zapper';
     private isProneSliding = false;
     private slideSparkTimer = 0;
     private mechThrusterTimer = 0;
     private mechThrusterSfxCooldown = 0;
+    private mechStompTimer = 0;
     private headStartFlameTimer = 0;
+    private curSizeW = 128;
+    private curSizeH = 128;
     private vehFxTimer = 0;
     private vehSfxCooldown = 0;
     private windDashSfxCooldown = 0;
@@ -250,11 +255,43 @@ export class HeroController {
         this.syncCurrentPoseFrame();
     }
 
+    private setSpriteSize(w: number, h: number): void {
+        if (this.curSizeW !== w || this.curSizeH !== h) {
+            this.curSizeW = w;
+            this.curSizeH = h;
+            this.uiTransform.setContentSize(w, h);
+        }
+    }
+
+    /** Smoothly cycles a multi-frame array without jarring index resets or out-of-bounds glitches. */
+    private playAnimFrames(frames: SpriteFrame[], dt: number, fps: number): void {
+        if (frames.length === 0) return;
+        const cur = this.sprite.spriteFrame;
+        if (!cur || frames.indexOf(cur) < 0) {
+            this.frameIdx = 0;
+            this.animTimer = 0;
+            this.sprite.spriteFrame = frames[0];
+            return;
+        }
+        if (frames.length === 1) return;
+        this.animTimer += dt * fps;
+        if (this.animTimer >= 1) {
+            const steps = Math.floor(this.animTimer);
+            this.animTimer -= steps;
+            this.frameIdx = (this.frameIdx + steps) % frames.length;
+            this.sprite.spriteFrame = frames[this.frameIdx];
+        }
+    }
+
     /** Refreshes the displayed SpriteFrame immediately after a skin switch or vehicle mount. */
     private syncCurrentPoseFrame(): void {
         if (!this.skinBundle) return;
         if (this.isDead) {
-            const f = this.isProneSliding ? this.skinBundle.down : this.skinBundle.hit;
+            const f = this.isProneSliding
+                ? this.skinBundle.down[0]
+                : this.deathHazard === 'missile' && this.skinBundle.blast[0]
+                ? this.skinBundle.blast[0]
+                : this.skinBundle.hit[0];
             if (f) this.sprite.spriteFrame = f;
             return;
         }
@@ -266,16 +303,18 @@ export class HeroController {
             const f = this.isGrounded ? v.gravity.run[0] : v.gravity.flip[0];
             if (f) this.sprite.spriteFrame = f;
         } else if (this.vehicle === 'boots') {
-            const f = this.vy > 0 ? v.boots.jump : v.boots.run[0];
+            const f = this.vy > 0 ? v.boots.jump[0] : v.boots.run[0];
             if (f) this.sprite.spriteFrame = f;
         } else if (this.vehicle === 'bike') {
-            const f = !this.isGrounded && v.bike.jump ? v.bike.jump : v.bike.drive[0];
+            const f = !this.isGrounded && v.bike.jump[0] ? v.bike.jump[0] : v.bike.drive[0];
             if (f) this.sprite.spriteFrame = f;
         } else if (this.vehicle === 'truck') {
-            const f = !this.isGrounded && v.truck.jump ? v.truck.jump : v.truck.drive[0];
+            const f = !this.isGrounded && v.truck.jump[0] ? v.truck.jump[0] : v.truck.drive[0];
             if (f) this.sprite.spriteFrame = f;
         } else if (this.vehicle === 'dragon') {
             if (v.dragon.fly[0]) this.sprite.spriteFrame = v.dragon.fly[0];
+        } else if (this.skinBundle.idle) {
+            this.sprite.spriteFrame = this.skinBundle.idle;
         } else if (this.skinBundle.run[0]) {
             this.sprite.spriteFrame = this.skinBundle.run[0];
         }
@@ -293,6 +332,7 @@ export class HeroController {
         this.coinRushTimer = 0;
         this.vehicleTimer = 0;
         this.invulnTimer = 0;
+        this.invulnBlink = false;
         this.vehicle = 'none';
         this.headStartActive = false;
         this.greenDashActive = false;
@@ -310,6 +350,8 @@ export class HeroController {
         this.slideSparkTimer = 0;
         this.mechThrusterTimer = 0;
         this.mechThrusterSfxCooldown = 0;
+        this.mechStompTimer = 0;
+        this.deathHazard = 'zapper';
         this.headStartFlameTimer = 0;
         this.vehFxTimer = 0;
         this.vehSfxCooldown = 0;
@@ -321,11 +363,13 @@ export class HeroController {
         this.floorSfxCooldown = 0;
         this.opacity.opacity = 255;
         this.node.active = true;
-        this.uiTransform.setContentSize(128, 128);
+        this.setSpriteSize(128, 128);
         this.node.setScale(1, 1, 1);
         this.node.setPosition(GameConfig.HERO_X, GameConfig.HERO_MIN_Y, 0);
         this.node.setRotationFromEuler(0, 0, 0);
-        if (this.skinBundle.run[0]) {
+        if (this.skinBundle.idle) {
+            this.sprite.spriteFrame = this.skinBundle.idle;
+        } else if (this.skinBundle.run[0]) {
             this.sprite.spriteFrame = this.skinBundle.run[0];
         }
         this.vehicleGfx.clear();
@@ -350,26 +394,33 @@ export class HeroController {
         this.node.setScale(1, 1, 1);
         this.node.setRotationFromEuler(0, 0, 0);
         this.node.active = true;
-        if (this.skinBundle.run[0]) {
-            this.sprite.spriteFrame = this.skinBundle.run[0];
+        const idleFrame = this.skinBundle.idle ?? this.skinBundle.run[0];
+        if (idleFrame) {
+            this.sprite.spriteFrame = idleFrame;
         }
     }
 
     /** Gentle breathing idle pose on the Title Screen while waiting to blast through the wall. */
     public updateTitleIdle(dt: number): void {
         this.titleIdleTime += dt;
-        const bob = Math.sin(this.titleIdleTime * 3.4) * 3.0;
-        this.node.setPosition(this.breachStartX, GameConfig.HERO_MIN_Y + bob, 0);
-        this.node.setRotationFromEuler(0, 0, Math.sin(this.titleIdleTime * 1.7) * 2.0);
+        const breath = 1 + Math.sin(this.titleIdleTime * 3.2) * 0.018;
+        this.node.setPosition(this.breachStartX, GameConfig.HERO_MIN_Y, 0);
+        this.node.setScale(1, breath, 1);
+        this.node.setRotationFromEuler(0, 0, Math.sin(this.titleIdleTime * 1.6) * 1.2);
     }
 
     public startBreachEntrance(startX = -548): void {
         this.breachStartX = startX;
         this.node.active = true;
+        this.node.setScale(1, 1, 1);
         this.node.setPosition(startX, GameConfig.HERO_MIN_Y + 24, 0);
         this.isGrounded = false;
         this.isThrusting = true;
-        if (this.skinBundle.fly[0]) {
+        if (this.skinBundle.breach) {
+            this.setSpriteSize(160, 128);
+            this.sprite.spriteFrame = this.skinBundle.breach;
+        } else if (this.skinBundle.fly[0]) {
+            this.setSpriteSize(128, 128);
             this.sprite.spriteFrame = this.skinBundle.fly[0];
         }
     }
@@ -387,11 +438,12 @@ export class HeroController {
         this.node.setPosition(x, arcY, 0);
         this.node.setRotationFromEuler(0, 0, -8 * (1 - clamped));
 
-        this.animTimer += dt * 18;
-        if (this.animTimer >= 1 && this.skinBundle.fly.length > 0) {
-            this.animTimer = 0;
-            this.frameIdx = (this.frameIdx + 1) % this.skinBundle.fly.length;
-            this.sprite.spriteFrame = this.skinBundle.fly[this.frameIdx];
+        if (clamped < 0.45 && this.skinBundle.breach) {
+            this.setSpriteSize(160, 128);
+            this.sprite.spriteFrame = this.skinBundle.breach;
+        } else {
+            this.setSpriteSize(128, 128);
+            this.playAnimFrames(this.skinBundle.fly, dt, 16);
         }
 
         this.fireSfxCooldown = Math.max(0, this.fireSfxCooldown - dt);
@@ -474,9 +526,11 @@ export class HeroController {
         this.vehSfxCooldown = 0;
         this.windDashSfxCooldown = 0;
         this.node.setScale(1, 1, 1);
+        // Grant brief silent pickup grace without flashing vehicle opacity!
         this.invulnTimer = Math.max(this.invulnTimer, 0.7);
+        this.invulnBlink = false;
         const spec = VEHICLE_SPECS[type];
-        this.uiTransform.setContentSize(spec.width, spec.height);
+        this.setSpriteSize(spec.width, spec.height);
         this.syncCurrentPoseFrame();
         if (type === 'bike') {
             this.assets.playSfx('sfx_veh_bike_rev', 0.65);
@@ -509,7 +563,7 @@ export class HeroController {
         this.vehicleTimer = 0;
         this.gravityDir = -1;
         const baseSpec = VEHICLE_SPECS.none;
-        this.uiTransform.setContentSize(baseSpec.width, baseSpec.height);
+        this.setSpriteSize(baseSpec.width, baseSpec.height);
         this.node.setScale(1, 1, 1);
         this.node.setRotationFromEuler(0, 0, 0);
         this.node.setPosition(GameConfig.HERO_X, this.node.position.y, 0);
@@ -519,6 +573,7 @@ export class HeroController {
         if (this.skinBundle.fly[0]) this.sprite.spriteFrame = this.skinBundle.fly[0];
         if (grantGraceInvuln) {
             this.invulnTimer = Math.max(this.invulnTimer, 1.0);
+            this.invulnBlink = true;
         }
     }
 
@@ -559,13 +614,14 @@ export class HeroController {
         this.handMagnetNode.active = false;
         this.muzzleNode.active = false;
         this.isProneSliding = isProne;
-        if (isProne && this.skinBundle.down) {
-            this.sprite.spriteFrame = this.skinBundle.down;
-            this.uiTransform.setContentSize(128, 72);
+        if (isProne && this.skinBundle.down.length > 0) {
+            this.sprite.spriteFrame = this.skinBundle.down[0];
+            this.setSpriteSize(140, 88);
             this.node.setRotationFromEuler(0, 0, angleDeg);
         } else {
-            if (this.skinBundle.hit) this.sprite.spriteFrame = this.skinBundle.hit;
-            this.uiTransform.setContentSize(128, 128);
+            const blastFrame = this.skinBundle.blast[0] ?? this.skinBundle.hit[0];
+            if (blastFrame) this.sprite.spriteFrame = blastFrame;
+            this.setSpriteSize(128, 128);
             this.node.setRotationFromEuler(0, 0, angleDeg);
         }
         this.node.setScale(1, 1, 1);
@@ -654,10 +710,11 @@ export class HeroController {
         this.deathTumbleAngle = 0;
         this.shieldTimer = GameConfig.SHIELD_DURATION;
         this.invulnTimer = invulnSec;
+        this.invulnBlink = true;
         this.vy = 220;
         this.isGrounded = false;
         this.opacity.opacity = 255;
-        this.uiTransform.setContentSize(128, 128);
+        this.setSpriteSize(128, 128);
         this.node.setScale(1, 1, 1);
         this.node.setRotationFromEuler(0, 0, 0);
         this.node.setPosition(GameConfig.HERO_X, Math.max(this.node.position.y, -20), 0);
@@ -695,6 +752,7 @@ export class HeroController {
         if (this.vehicle !== 'none') {
             this.dismountVehicle(false);
             this.invulnTimer = Math.max(this.shieldInvulnDuration, 1.5);
+            this.invulnBlink = true;
             this.vy = 220;
             this.assets.playSfx('sfx_explosion', 0.85);
             this.spawnImpactSparks(this.node.position.x, this.node.position.y, 8);
@@ -704,6 +762,7 @@ export class HeroController {
         if (this.shieldTimer > 0) {
             this.shieldTimer = 0;
             this.invulnTimer = this.shieldInvulnDuration;
+            this.invulnBlink = true;
             this.assets.playSfx(hazard === 'zapper' ? 'sfx_electric_zap' : 'sfx_explosion', 0.78);
             this.spawnImpactSparks(this.node.position.x, this.node.position.y, 6);
             return 'shield';
@@ -716,7 +775,8 @@ export class HeroController {
         this.vehicleTimer = 0;
         this.shieldTimer = 0;
         this.gravityDir = -1;
-        this.uiTransform.setContentSize(128, 128);
+        this.deathHazard = hazard;
+        this.setSpriteSize(128, 128);
         this.node.setScale(1, 1, 1);
         this.vehicleGfx.clear();
         this.riderNode.active = false;
@@ -728,12 +788,15 @@ export class HeroController {
         if (hazard === 'zapper' || hazard === 'laser') {
             this.assets.playSfx('sfx_electric_zap', 0.95);
             this.spawnImpactSparks(this.node.position.x, this.node.position.y, 8);
+            if (this.skinBundle.hit[0]) {
+                this.sprite.spriteFrame = this.skinBundle.hit[0];
+            }
         } else {
             this.assets.playSfx('sfx_explosion', 0.92);
-        }
-
-        if (this.skinBundle.hit) {
-            this.sprite.spriteFrame = this.skinBundle.hit;
+            const blastFrame = this.skinBundle.blast[0] ?? this.skinBundle.hit[0];
+            if (blastFrame) {
+                this.sprite.spriteFrame = blastFrame;
+            }
         }
         return 'died';
     }
@@ -776,8 +839,9 @@ export class HeroController {
         }
         if (this.invulnTimer > 0) {
             this.invulnTimer = Math.max(0, this.invulnTimer - dt);
-            this.opacity.opacity = Math.floor(this.invulnTimer * 18) % 2 === 0 ? 110 : 255;
+            this.opacity.opacity = this.invulnBlink && Math.floor(this.invulnTimer * 18) % 2 === 0 ? 110 : 255;
         } else {
+            this.invulnBlink = false;
             this.opacity.opacity = 255;
         }
 
@@ -800,19 +864,18 @@ export class HeroController {
             return;
         }
 
-        // Death tumble -> prone face-down inertial floor slide!
+        // Death tumble -> prone face-down inertial floor slide (with animated shock/blast & spinning KO stars!)
         if (this.isDead) {
-            const proneY = GameConfig.FLOOR_Y + 34;
+            const proneY = GameConfig.FLOOR_Y + 40;
             const groundY = this.isProneSliding ? proneY : GameConfig.HERO_MIN_Y;
             this.vy += GameConfig.GRAVITY * dt;
             let ny = this.node.position.y + this.vy * dt;
             if (ny <= groundY) {
                 if (!this.isProneSliding) {
-                    // Transition immediately to flat prone fallen pose upon touching floor!
                     this.isProneSliding = true;
-                    if (this.skinBundle.down) {
-                        this.sprite.spriteFrame = this.skinBundle.down;
-                        this.uiTransform.setContentSize(128, 72);
+                    if (this.skinBundle.down.length > 0) {
+                        this.sprite.spriteFrame = this.skinBundle.down[0];
+                        this.setSpriteSize(140, 88);
                     }
                 }
                 ny = proneY;
@@ -833,17 +896,23 @@ export class HeroController {
                 }
             }
             if (!this.isProneSliding) {
-                this.deathTumbleAngle = (this.deathTumbleAngle - 420 * dt) % 360;
+                const airFrames =
+                    this.deathHazard === 'missile' && this.skinBundle.blast.length > 0
+                        ? this.skinBundle.blast
+                        : this.skinBundle.hit;
+                this.playAnimFrames(airFrames, dt, 12);
+                this.deathTumbleAngle = (this.deathTumbleAngle - 360 * dt) % 360;
                 this.node.setRotationFromEuler(0, 0, this.deathTumbleAngle);
             } else {
-                const bounceTilt = ny > proneY + 4 ? -12 : 0;
+                this.playAnimFrames(this.skinBundle.down, dt, 6);
+                const bounceTilt = ny > proneY + 4 ? -10 : 0;
                 this.node.setRotationFromEuler(0, 0, bounceTilt);
             }
             this.node.setPosition(GameConfig.HERO_X, ny, 0);
             return;
         }
 
-        // Head-start super boost OR Green Wind-Dash (200m invincible steerable flight!)
+        // Head-start super boost OR Green Wind-Dash (uses dedicated 4-frame supersonic horizontal Dash animation!)
         if (this.headStartActive || this.greenDashActive) {
             let accel = GameConfig.GRAVITY;
             if (this.isThrusting) {
@@ -867,14 +936,15 @@ export class HeroController {
 
             this.node.setScale(1, 1, 1);
             this.node.setPosition(GameConfig.HERO_X, ny, 0);
-            const boostTilt = Math.max(-14, Math.min(10, -8 - this.vy * 0.012));
+            const boostTilt = Math.max(-12, Math.min(10, -this.vy * 0.012));
             this.node.setRotationFromEuler(0, 0, boostTilt);
-            this.animTimer += dt * 20;
-            if (this.animTimer >= 1 && this.skinBundle.fly.length > 0) {
-                this.animTimer = 0;
-                this.frameIdx = (this.frameIdx + 1) % this.skinBundle.fly.length;
-                if (this.vehicle === 'none') {
-                    this.sprite.spriteFrame = this.skinBundle.fly[this.frameIdx];
+            if (this.vehicle === 'none') {
+                if (this.skinBundle.dash.length > 0) {
+                    this.setSpriteSize(224, 128);
+                    this.playAnimFrames(this.skinBundle.dash, dt, 16);
+                } else {
+                    this.setSpriteSize(128, 128);
+                    this.playAnimFrames(this.skinBundle.fly, dt, 18);
                 }
             }
             this.headStartFlameTimer -= dt;
@@ -886,7 +956,6 @@ export class HeroController {
                     this.spawnHeadStartFlame(GameConfig.HERO_X - 42, ny - 6);
                 }
             }
-            // Continuous accelerating supersonic wind-slicing whoosh throughout the ENTIRE Green Dash!
             if (this.greenDashActive && this.windDashSfxCooldown <= 0) {
                 this.assets.playSfx('sfx_green_dash_loop', 0.58);
                 this.windDashSfxCooldown = 0.175;
@@ -959,19 +1028,21 @@ export class HeroController {
             }
         }
 
-        // Sprite state animation
+        // Sprite state animation: seamlessly switches between normal poses & integrated Handheld-Magnet poses!
+        const useIntegratedMagnet = this.magnetTimer > 0 && this.skinBundle.magRun.length > 0;
+        this.setSpriteSize(useIntegratedMagnet ? 160 : 128, 128);
+
         if (this.isThrusting) {
-            this.animTimer += dt * 16;
-            if (this.animTimer >= 1 && this.skinBundle.fly.length > 0) {
-                this.animTimer = 0;
-                this.frameIdx = (this.frameIdx + 1) % this.skinBundle.fly.length;
-                this.sprite.spriteFrame = this.skinBundle.fly[this.frameIdx];
-            }
+            const flyFrames = useIntegratedMagnet && this.skinBundle.magFly.length > 0 ? this.skinBundle.magFly : this.skinBundle.fly;
+            this.playAnimFrames(flyFrames, dt, 15);
         } else if (this.isGrounded) {
-            const fps = 9 + (scrollSpeed - GameConfig.BASE_SPEED) * 0.015;
-            this.advanceRunAnim(dt, fps);
-        } else if (this.skinBundle.fall) {
-            this.sprite.spriteFrame = this.skinBundle.fall;
+            const runFrames = useIntegratedMagnet ? this.skinBundle.magRun : this.skinBundle.run;
+            // Tuned 6-frame run cadence for silky-smooth alternating arms & legs matching corridor speed!
+            const fps = 11.5 + (scrollSpeed - GameConfig.BASE_SPEED) * 0.016;
+            this.playAnimFrames(runFrames, dt, fps);
+        } else {
+            const fallFrames = useIntegratedMagnet && this.skinBundle.magFall.length > 0 ? this.skinBundle.magFall : this.skinBundle.fall;
+            this.playAnimFrames(fallFrames, dt, 8);
         }
     }
 
@@ -1051,25 +1122,13 @@ export class HeroController {
             }
         }
 
+        // Steady non-flickering cruising pose on floor/ceiling when no flip is happening!
         if (onSurface) {
-            const fps = 10 + (scrollSpeed - GameConfig.BASE_SPEED) * 0.014;
-            this.animTimer += dt * fps;
-            if (this.animTimer >= 1 && gravFrames.run.length > 0) {
-                this.animTimer = 0;
-                this.frameIdx = (this.frameIdx + 1) % gravFrames.run.length;
-                this.sprite.spriteFrame = gravFrames.run[this.frameIdx];
-            } else if (gravFrames.run[0] && gravFrames.run.indexOf(this.sprite.spriteFrame!) < 0) {
+            if (gravFrames.run[0]) {
                 this.sprite.spriteFrame = gravFrames.run[0];
             }
         } else {
-            this.animTimer += dt * 14;
-            if (this.animTimer >= 1 && gravFrames.flip.length > 0) {
-                this.animTimer = 0;
-                this.frameIdx = (this.frameIdx + 1) % gravFrames.flip.length;
-                this.sprite.spriteFrame = gravFrames.flip[this.frameIdx];
-            } else if (gravFrames.flip[0] && gravFrames.flip.indexOf(this.sprite.spriteFrame!) < 0) {
-                this.sprite.spriteFrame = gravFrames.flip[0];
-            }
+            this.playAnimFrames(gravFrames.flip, dt, 10);
         }
     }
 
@@ -1092,7 +1151,8 @@ export class HeroController {
         if (ny <= mechFloorY) {
             ny = mechFloorY;
             if (!wasGrounded && this.vy < -180) {
-                // Dramatic heavy mech ground-slam spark spray + thud + micro-shake!
+                // Dramatic heavy mech ground-slam spark spray + thud + stomp frame + micro-shake!
+                this.mechStompTimer = 0.2;
                 this.spawnMechGroundSlamSparks(GameConfig.HERO_X, GameConfig.FLOOR_Y + 10);
                 this.assets.playSfx('sfx_debris_fall', 0.55);
                 this.assets.playSfx('sfx_hit', 0.42);
@@ -1133,25 +1193,18 @@ export class HeroController {
             }
         }
 
-        // Skin-bound Heavy Mech animations (roaring hover vs heavy bipedal stomp!)
+        // Heavy Mech: rock-steady cruising pose on ground when idle (zero frame-swap flicker!);
+        // animates blazing hover+cannon fire only when thrusting or airborne!
+        this.mechStompTimer = Math.max(0, this.mechStompTimer - dt);
         if (this.isThrusting || !this.isGrounded) {
-            const fps = this.isThrusting ? 16 : 8;
-            this.animTimer += dt * fps;
-            if (this.animTimer >= 1 && mechFrames.fly.length > 0) {
-                this.animTimer = 0;
-                this.frameIdx = (this.frameIdx + 1) % mechFrames.fly.length;
-                this.sprite.spriteFrame = mechFrames.fly[this.frameIdx];
-            } else if (mechFrames.fly[0] && mechFrames.fly.indexOf(this.sprite.spriteFrame!) < 0) {
-                this.sprite.spriteFrame = mechFrames.fly[0];
-            }
+            this.setSpriteSize(184, 164);
+            this.playAnimFrames(mechFrames.fly, dt, this.isThrusting ? 12 : 6);
+        } else if (this.mechStompTimer > 0 && mechFrames.stomp) {
+            this.setSpriteSize(164, 164);
+            this.sprite.spriteFrame = mechFrames.stomp;
         } else {
-            const fps = 7 + (scrollSpeed - GameConfig.BASE_SPEED) * 0.012;
-            this.animTimer += dt * fps;
-            if (this.animTimer >= 1 && mechFrames.walk.length > 0) {
-                this.animTimer = 0;
-                this.frameIdx = (this.frameIdx + 1) % mechFrames.walk.length;
-                this.sprite.spriteFrame = mechFrames.walk[this.frameIdx];
-            } else if (mechFrames.walk[0] && mechFrames.walk.indexOf(this.sprite.spriteFrame!) < 0) {
+            this.setSpriteSize(164, 164);
+            if (mechFrames.walk[0]) {
                 this.sprite.spriteFrame = mechFrames.walk[0];
             }
         }
@@ -1199,15 +1252,20 @@ export class HeroController {
         this.node.setRotationFromEuler(0, 0, Math.max(-14, Math.min(14, -this.vy * 0.014)));
 
         if (bootsFrames.integrated) {
-            if (this.vy > 0 && bootsFrames.jump) {
-                this.sprite.spriteFrame = bootsFrames.jump;
-            } else if (bootsFrames.run.length > 0) {
+            if (this.bootsBounceFlash > 0.11 && bootsFrames.charge[0]) {
+                this.setSpriteSize(128, 128);
+                this.sprite.spriteFrame = bootsFrames.charge[0];
+            } else if (this.vy > 80 && bootsFrames.jump[0]) {
+                this.setSpriteSize(128, 140);
+                this.sprite.spriteFrame = bootsFrames.jump[0];
+            } else if (bootsFrames.run[0]) {
+                this.setSpriteSize(128, 128);
                 this.sprite.spriteFrame = bootsFrames.run[0];
             }
         } else if (this.vy > 0 && this.skinBundle.fly[0]) {
             this.sprite.spriteFrame = this.skinBundle.fly[0];
-        } else if (this.skinBundle.fall) {
-            this.sprite.spriteFrame = this.skinBundle.fall;
+        } else if (this.skinBundle.fall[0]) {
+            this.sprite.spriteFrame = this.skinBundle.fall[0];
         }
     }
 
@@ -1296,18 +1354,12 @@ export class HeroController {
             this.vehSfxCooldown = 0.165;
         }
 
-        if (!this.isGrounded && bikeFrames.jump) {
-            this.sprite.spriteFrame = bikeFrames.jump;
-        } else if (bikeFrames.drive.length > 0) {
-            const fps = 12 + (scrollSpeed - GameConfig.BASE_SPEED) * 0.016;
-            this.animTimer += dt * fps;
-            if (this.animTimer >= 1) {
-                this.animTimer = 0;
-                this.frameIdx = (this.frameIdx + 1) % bikeFrames.drive.length;
-                this.sprite.spriteFrame = bikeFrames.drive[this.frameIdx];
-            } else if (bikeFrames.drive.indexOf(this.sprite.spriteFrame!) < 0) {
-                this.sprite.spriteFrame = bikeFrames.drive[0];
-            }
+        // Harley Bike: rock-steady cruising frame on ground with zero frame-swap flicker;
+        // switches cleanly to wheelie jump pose only when player taps to leap!
+        if (!this.isGrounded && bikeFrames.jump[0]) {
+            this.sprite.spriteFrame = bikeFrames.jump[0];
+        } else if (bikeFrames.drive[0]) {
+            this.sprite.spriteFrame = bikeFrames.drive[0];
         }
     }
 
@@ -1377,18 +1429,12 @@ export class HeroController {
             this.vehSfxCooldown = 1.1;
         }
 
-        if (!this.isGrounded && truckFrames.jump) {
-            this.sprite.spriteFrame = truckFrames.jump;
-        } else if (truckFrames.drive.length > 0) {
-            const fps = 9 + (scrollSpeed - GameConfig.BASE_SPEED) * 0.012;
-            this.animTimer += dt * fps;
-            if (this.animTimer >= 1) {
-                this.animTimer = 0;
-                this.frameIdx = (this.frameIdx + 1) % truckFrames.drive.length;
-                this.sprite.spriteFrame = truckFrames.drive[this.frameIdx];
-            } else if (truckFrames.drive.indexOf(this.sprite.spriteFrame!) < 0) {
-                this.sprite.spriteFrame = truckFrames.drive[0];
-            }
+        // Monster Truck: rock-steady cruising frame on ground with zero frame-swap flicker;
+        // switches cleanly to airborne leap pose only when player taps to jump!
+        if (!this.isGrounded && truckFrames.jump[0]) {
+            this.sprite.spriteFrame = truckFrames.jump[0];
+        } else if (truckFrames.drive[0]) {
+            this.sprite.spriteFrame = truckFrames.drive[0];
         }
     }
 
@@ -1448,15 +1494,10 @@ export class HeroController {
             });
         }
 
-        if (dragonFrames.fly.length > 0) {
-            this.animTimer += dt * (this.isThrusting ? 11 : 7);
-            if (this.animTimer >= 1) {
-                this.animTimer = 0;
-                this.frameIdx = (this.frameIdx + 1) % dragonFrames.fly.length;
-                this.sprite.spriteFrame = dragonFrames.fly[this.frameIdx];
-            } else if (dragonFrames.fly.indexOf(this.sprite.spriteFrame!) < 0) {
-                this.sprite.spriteFrame = dragonFrames.fly[0];
-            }
+        if (this.isThrusting && this.vy > 70 && dragonFrames.fire) {
+            this.sprite.spriteFrame = dragonFrames.fire;
+        } else if (dragonFrames.fly.length > 0) {
+            this.playAnimFrames(dragonFrames.fly, dt, this.isThrusting ? 12 : 8);
         }
     }
 
@@ -2089,8 +2130,11 @@ export class HeroController {
             this.windConeNode.active = false;
         }
 
-        // Handheld U-Shaped Horseshoe Magnet (replaces old yellow ring completely!)
-        if (showMagnet) {
+        // Legacy Handheld Magnet overlay: ONLY shown while riding vehicles (or if skin lacks integrated magnet frames).
+        // When running/flying on foot, the hero holds the dedicated integrated HD magnet directly in their hand!
+        const hasIntegratedFootMagnet =
+            this.vehicle === 'none' && !this.headStartActive && !this.greenDashActive && this.skinBundle.magRun.length > 0;
+        if (showMagnet && !hasIntegratedFootMagnet) {
             this.handMagnetNode.active = true;
             this.handMagnetAnimTimer += dt * 10;
             if (this.handMagnetAnimTimer >= 1 && this.handMagnetFrames.length > 0) {

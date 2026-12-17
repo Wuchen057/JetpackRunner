@@ -10,7 +10,7 @@ import {
     Texture2D,
     UITransform,
 } from 'cc';
-import { SKIN_VEHICLE_MANIFEST } from './HeroSkinRegistry';
+import { NPC_SPRITE_MANIFEST, SKIN_VEHICLE_MANIFEST } from './HeroSkinRegistry';
 
 const SPRITE_MANIFEST: Record<string, string> = {
     // Parallax backgrounds (10 fully redrawn pixel-art scenes, switching every 1km)
@@ -75,8 +75,10 @@ const SPRITE_MANIFEST: Record<string, string> = {
     hero_qw_fall: 'art/sprites/hero_qw_fall',
     hero_qw_hit: 'art/sprites/hero_qw_hit',
     hero_qw_down: 'art/sprites/hero_qw_down',
-    // Dedicated per-skin integrated vehicle art (auto-registered from HeroSkinRegistry)
+    // Dedicated per-skin HD poses, powerup poses & integrated vehicle art (auto-registered from HeroSkinRegistry)
     ...SKIN_VEHICLE_MANIFEST,
+    // 3 HD Lab NPC archetypes (Professor, Intern, Technician)
+    ...NPC_SPRITE_MANIFEST,
     // Legacy/shared fallback vehicle frames (used only while a skin's integrated AI art is pending)
     mech_walk_0: 'art/sprites/mech_walk_0',
     mech_walk_1: 'art/sprites/mech_walk_1',
@@ -330,7 +332,17 @@ export class AssetBank {
                     }
                     sf.packable = false;
                     if (sf.texture && sf.texture instanceof Texture2D) {
-                        sf.texture.setFilters(Texture2D.Filter.NEAREST, Texture2D.Filter.NEAREST);
+                        // Use silky-smooth LINEAR filtering for HD illustrated sprites/backgrounds (>=160px),
+                        // while keeping small retro pixel icons razor-sharp with NEAREST!
+                        const isHdArt =
+                            sf.texture.width >= 160 ||
+                            sf.texture.height >= 160 ||
+                            key.indexOf('hero') === 0 ||
+                            key.indexOf('skin_') === 0 ||
+                            key.indexOf('npc_') === 0 ||
+                            key.indexOf('scientist_') === 0;
+                        const flt = isHdArt ? Texture2D.Filter.LINEAR : Texture2D.Filter.NEAREST;
+                        sf.texture.setFilters(flt, flt);
                     }
                     this.frames.set(key, sf);
                     resolve();
