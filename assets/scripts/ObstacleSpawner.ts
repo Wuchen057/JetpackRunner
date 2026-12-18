@@ -370,7 +370,7 @@ export class ObstacleSpawner {
                 }
             }
 
-            // 6. Spawn Vehicle Mystery Box: first at 800m, then every 400m!
+            // 6. Spawn Vehicle Mystery Box: first right after start (25m), then every 180m!
             if (!headStartActive && distanceMeters >= this.nextVehicleDist) {
                 if (!heroInVehicle && this.vehicleBoxes.length === 0) {
                     this.spawnVehicleBox();
@@ -693,6 +693,25 @@ export class ObstacleSpawner {
         });
     }
 
+    /** Allows Heavy Mech horizontal cannon shells to shoot down incoming flying missiles in mid-air! */
+    public tryShootMissile(bx: number, by: number): { x: number; y: number } | null {
+        for (let i = this.missiles.length - 1; i >= 0; i--) {
+            const m = this.missiles[i];
+            if (m.phase !== 'fly' || !m.missileNode) continue;
+            const mx = m.missileNode.position.x;
+            const my = m.y;
+            if (Math.abs(bx - mx) <= 64 && Math.abs(by - my) <= 36) {
+                this.spawnExplosion(mx, my);
+                this.assets.playSfx('sfx_explosion', 0.68);
+                this.assets.releaseSpriteNode(POOL_MISSILE_WARN, m.warnNode, 12);
+                this.assets.releaseSpriteNode(POOL_MISSILE, m.missileNode, 12);
+                this.missiles.splice(i, 1);
+                return { x: mx, y: my };
+            }
+        }
+        return null;
+    }
+
     private updateMissiles(
         dt: number,
         scrollSpeed: number,
@@ -892,7 +911,9 @@ export class ObstacleSpawner {
                     g.clear();
                     l.beamNode.active = true;
                     if (activeFrame) l.beamSprite.spriteFrame = activeFrame;
-                    this.assets.playSfx('sfx_laser', 0.78);
+                    if (!heroDead) {
+                        this.assets.playSfx('sfx_laser', 0.78);
+                    }
                 }
             } else if (l.phase === 'active') {
                 l.activeElapsed += dt;
@@ -920,6 +941,25 @@ export class ObstacleSpawner {
     // ------------------------------------------------------------------
     // COINS & POWERUPS (100% CLEAR OF ZAPPERS!)
     // ------------------------------------------------------------------
+    private isPointClearOfCoins(px: number, py: number, minDist: number): boolean {
+        for (const c of this.coins) {
+            const dx = px - c.node.position.x;
+            const dy = py - c.node.position.y;
+            if (dx * dx + dy * dy < minDist * minDist) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private getRightmostCoinX(): number {
+        let maxX = -Infinity;
+        for (const c of this.coins) {
+            if (c.node.position.x > maxX) maxX = c.node.position.x;
+        }
+        return maxX;
+    }
+
     private spawnCoinPattern(denseRush = false): boolean {
         const rushPatterns: Array<Array<[number, number]>> = [
             [
@@ -938,11 +978,14 @@ export class ObstacleSpawner {
         const pattern = denseRush
             ? rushPatterns[Math.floor(Math.random() * rushPatterns.length)]
             : COIN_PATTERNS[Math.floor(Math.random() * COIN_PATTERNS.length)];
-        const step = denseRush ? 44 : 50;
+        const step = denseRush ? 46 : 50;
+        const coinMinClearance = 56;
+        // Never allow a new coin formation to spawn horizontally overlapping an active formation!
+        const minSpawnX = Math.max(this.vp.halfW + 100, this.getRightmostCoinX() + 110);
 
-        // Try multiple candidate positions until ALL coins in the formation have full clearance from zappers!
-        for (let attempt = 0; attempt < 12; attempt++) {
-            const baseX = this.vp.halfW + 100 + Math.floor(attempt / 4) * 140;
+        // Try multiple candidate positions until ALL coins have full clearance from BOTH zappers AND existing coins!
+        for (let attempt = 0; attempt < 16; attempt++) {
+            const baseX = minSpawnX + Math.floor(attempt / 4) * 140;
             const baseY = this.clampLaneY((Math.random() - 0.5) * 320, 125);
 
             let allClear = true;
@@ -950,7 +993,10 @@ export class ObstacleSpawner {
             for (const [col, row] of pattern) {
                 const cx = baseX + col * step;
                 const cy = this.clampLaneY(baseY + row * step, 42);
-                if (!this.isPointClearOfZappers(cx, cy, this.COIN_ZAPPER_CLEARANCE)) {
+                if (
+                    !this.isPointClearOfZappers(cx, cy, this.COIN_ZAPPER_CLEARANCE) ||
+                    !this.isPointClearOfCoins(cx, cy, coinMinClearance)
+                ) {
                     allClear = false;
                     break;
                 }

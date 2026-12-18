@@ -30,8 +30,8 @@ export interface VehicleRenderSpec {
 
 export const VEHICLE_SPECS: Record<VehicleType, VehicleRenderSpec> = {
     none: {
-        width: 128,
-        height: 128,
+        width: 140,
+        height: 140,
         xOffset: 0,
         floorOffsetY: GameConfig.HERO_MIN_Y - GameConfig.FLOOR_Y,
         ceilOffsetY: GameConfig.CEILING_Y - GameConfig.HERO_MAX_Y,
@@ -150,7 +150,13 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleRenderSpec> = {
     },
 };
 
-function buildSkinKeys(base: string, veh: string, runCount: number, hasDragon: boolean): Record<string, string> {
+function buildSkinKeys(
+    base: string,
+    veh: string,
+    runCount: number,
+    gravCeilCount: number,
+    hasDragon: boolean
+): Record<string, string> {
     const map: Record<string, string> = {};
     const add = (k: string) => {
         map[k] = `art/sprites/${k}`;
@@ -180,6 +186,7 @@ function buildSkinKeys(base: string, veh: string, runCount: number, hasDragon: b
 
     for (let i = 0; i < 4; i++) add(`${veh}_grav_run_${i}`);
     for (let i = 0; i < 2; i++) add(`${veh}_grav_flip_${i}`);
+    for (let i = 0; i < gravCeilCount; i++) add(`${veh}_grav_ceil_${i}`);
 
     for (let i = 0; i < 2; i++) add(`${veh}_boots_run_${i}`);
     for (let i = 0; i < 2; i++) add(`${veh}_boots_charge_${i}`);
@@ -207,9 +214,9 @@ function buildSkinKeys(base: string, veh: string, runCount: number, hasDragon: b
  * Spread directly into AssetBank's SPRITE_MANIFEST.
  */
 export const SKIN_VEHICLE_MANIFEST: Record<string, string> = {
-    ...buildSkinKeys('hero', 'skin_classic', 6, true),
-    ...buildSkinKeys('hero_ds', 'skin_deepseek', 4, true),
-    ...buildSkinKeys('hero_qw', 'skin_qwen', 6, false),
+    ...buildSkinKeys('hero', 'skin_classic', 6, 6, true),
+    ...buildSkinKeys('hero_ds', 'skin_deepseek', 4, 5, true),
+    ...buildSkinKeys('hero_qw', 'skin_qwen', 6, 5, false),
 };
 
 /** Central manifest of all 3 HD Lab NPC archetypes (Professor, Intern, Technician). */
@@ -219,9 +226,9 @@ export const NPC_SPRITE_MANIFEST: Record<string, string> = (() => {
         map[k] = `art/sprites/${k}`;
     };
     const specs: Array<{ id: string; panicCount: number }> = [
-        { id: 'prof', panicCount: 3 },
-        { id: 'intern', panicCount: 4 },
-        { id: 'tech', panicCount: 4 },
+        { id: 'prof', panicCount: 6 },
+        { id: 'intern', panicCount: 6 },
+        { id: 'tech', panicCount: 6 },
     ];
     for (const s of specs) {
         for (let i = 0; i < 4; i++) add(`npc_${s.id}_walk_${i}`);
@@ -258,6 +265,7 @@ export interface HeroSkinBundle {
         };
         gravity: {
             run: SpriteFrame[];
+            ceilRun: SpriteFrame[];
             flip: SpriteFrame[];
             integrated: boolean;
         };
@@ -289,13 +297,14 @@ interface HeroSkinBasePrefix {
     basePrefix: string;
     vehiclePrefix: string;
     runCount: number;
+    gravCeilCount: number;
     pingPongRun: boolean;
 }
 
 export const HERO_SKIN_PREFIXES: Record<HeroSkinId, HeroSkinBasePrefix> = {
-    classic: { basePrefix: 'hero', vehiclePrefix: 'skin_classic', runCount: 6, pingPongRun: false },
-    deepseek: { basePrefix: 'hero_ds', vehiclePrefix: 'skin_deepseek', runCount: 4, pingPongRun: true },
-    qwen: { basePrefix: 'hero_qw', vehiclePrefix: 'skin_qwen', runCount: 6, pingPongRun: false },
+    classic: { basePrefix: 'hero', vehiclePrefix: 'skin_classic', runCount: 6, gravCeilCount: 6, pingPongRun: false },
+    deepseek: { basePrefix: 'hero_ds', vehiclePrefix: 'skin_deepseek', runCount: 4, gravCeilCount: 5, pingPongRun: true },
+    qwen: { basePrefix: 'hero_qw', vehiclePrefix: 'skin_qwen', runCount: 6, gravCeilCount: 5, pingPongRun: false },
 };
 
 function loadFrameList(assets: FrameLookup, keys: string[]): SpriteFrame[] {
@@ -319,7 +328,7 @@ function makeRange(prefix: string, count: number): string[] {
  */
 export function resolveHeroSkinBundle(skinId: HeroSkinId, assets: FrameLookup): HeroSkinBundle {
     const cfg = HERO_SKIN_PREFIXES[skinId] ?? HERO_SKIN_PREFIXES.classic;
-    const { basePrefix, vehiclePrefix, runCount, pingPongRun } = cfg;
+    const { basePrefix, vehiclePrefix, runCount, gravCeilCount, pingPongRun } = cfg;
 
     const rawRun = loadFrameList(assets, makeRange(`${basePrefix}_run`, runCount));
     // Smooth alternating stride loop: ping-pong 4-frame sets [0,1,2,3,2,1] for zero-snap alternation!
@@ -363,8 +372,9 @@ export function resolveHeroSkinBundle(skinId: HeroSkinId, assets: FrameLookup): 
     const mechWalk = mechIntegrated ? dedMechWalk : loadFrameList(assets, ['mech_walk_0', 'mech_walk_1']);
     const mechFly = mechIntegrated ? dedMechFly : loadFrameList(assets, ['mech_fly_0', 'mech_fly_1']);
 
-    // 2. Gravity Suit (4-frame alternating sprint + 2-frame flip)
+    // 2. Gravity Suit (4-frame floor sprint + dedicated upside-down ceiling sprint + 2-frame flip)
     const dedGravRun = loadFrameList(assets, makeRange(`${vehiclePrefix}_grav_run`, 4));
+    const dedGravCeil = loadFrameList(assets, makeRange(`${vehiclePrefix}_grav_ceil`, gravCeilCount));
     const dedGravFlip = loadFrameList(assets, makeRange(`${vehiclePrefix}_grav_flip`, 2));
     const gravIntegrated = dedGravRun.length > 0 && dedGravFlip.length > 0;
     const gravRun = gravIntegrated ? dedGravRun : loadFrameList(assets, ['grav_run_0', 'grav_run_1']);
@@ -433,7 +443,7 @@ export function resolveHeroSkinBundle(skinId: HeroSkinId, assets: FrameLookup): 
         dash,
         vehicles: {
             mech: { walk: mechWalk, fly: mechFly, stomp: mechStomp, integrated: mechIntegrated },
-            gravity: { run: gravRun, flip: gravFlip, integrated: gravIntegrated },
+            gravity: { run: gravRun, ceilRun: dedGravCeil, flip: gravFlip, integrated: gravIntegrated },
             boots: { run: bootsRun, charge: dedBootsCharge, jump: bootsJump, integrated: bootsIntegrated },
             bike: { drive: bikeDrive, jump: bikeJump, integrated: bikeIntegrated },
             truck: { drive: truckDrive, jump: truckJump, integrated: truckIntegrated },

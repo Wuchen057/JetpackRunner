@@ -574,7 +574,7 @@ export class GameMain extends Component {
             this.tokenLabel.node.setPosition(leftEdge + 28, topEdge - 134, 0);
         }
         if (this.buffLabel) {
-            this.buffLabel.node.setPosition(0, topEdge - 34, 0);
+            this.buffLabel.node.setPosition(0, topEdge - 16, 0);
         }
         if (this.achToastNode) {
             this.achToastNode.setPosition(0, topEdge - 78, 0);
@@ -718,11 +718,10 @@ export class GameMain extends Component {
         const brokenSf = this.assets.getFrame('lab_wall_broken');
         if (brokenSf) this.wallSprite.spriteFrame = brokenSf;
 
-        // Dramatic wall-breach soundscape + heavy vibration + flash!
+        // Dramatic wall-breach soundscape + heavy vibration (no screen flash for crisp breach visual!)
         // 1. Loud deep bomb blast immediately!
         this.assets.playSfx('sfx_wall_bomb', 1.0);
         HapticBridge.trigger('heavy');
-        this.triggerFlash(COLOR_FLASH_BREACH, 210, 0.24);
         // 2. Startled scientists scream in fear!
         this.scheduleOnce(() => {
             if (this.state === 'intro' || this.state === 'playing') {
@@ -1055,8 +1054,9 @@ export class GameMain extends Component {
             return;
         }
 
-        // 4. Lucky Slot Machine animation loop
+        // 4. Lucky Slot Machine animation loop (background lab stays alive behind overlay!)
         if (this.state === 'slot') {
+            this.updateAmbientSettlementScene(dt);
             this.updateSlotMachine(dt);
             return;
         }
@@ -1067,8 +1067,9 @@ export class GameMain extends Component {
             return;
         }
 
-        // 5. Final Game Over screen idle
+        // 5. Final Game Over screen (scene stays live: hero KO stars, panicked NPCs running, zappers & coins animating!)
         if (this.state === 'gameover') {
+            this.updateAmbientSettlementScene(dt);
             return;
         }
 
@@ -1106,13 +1107,13 @@ export class GameMain extends Component {
             }
         } else {
             this.scrollSpeed = Math.min(GameConfig.MAX_SPEED, this.scrollSpeed + GameConfig.SPEED_RAMP_PER_SEC * dt * timeScale);
-            // Bike, Monster Truck & Flying Dragon share the exact same speed boost; destroying/dismounting restores normal speed!
+            // Bike, Monster Truck & Flying Dragon accelerate to 1.2x current speed; dismounting restores normal speed!
             const isFastVehicle =
                 this.hero.vehicle === 'bike' ||
                 this.hero.vehicle === 'truck' ||
                 this.hero.vehicle === 'dragon';
             const speedWithVehicle = isFastVehicle
-                ? this.scrollSpeed + GameConfig.FAST_VEHICLE_SPEED_BONUS
+                ? this.scrollSpeed * GameConfig.FAST_VEHICLE_SPEED_MULT
                 : this.scrollSpeed;
             effectiveScrollSpeed = speedWithVehicle * (isTimeStopped ? 0.55 : 1.0);
             this.distanceMeters += (effectiveScrollSpeed * dt) / GameConfig.PIXELS_PER_METER;
@@ -1126,7 +1127,19 @@ export class GameMain extends Component {
         this.hero.setThrust(thrusting);
 
         this.parallax.update(dt, effectiveScrollSpeed, thrusting || isInvincibleDash, true);
-        this.hero.update(dt, effectiveScrollSpeed, true, (bx, by) => this.handleCheckScientistHit(bx, by));
+        this.hero.update(
+            dt,
+            effectiveScrollSpeed,
+            true,
+            (bx, by) => this.handleCheckScientistHit(bx, by),
+            (bx, by) => {
+                const hit = this.spawner.tryShootMissile(bx, by);
+                if (hit) {
+                    this.triggerShake(0.1, 5);
+                }
+                return hit;
+            }
+        );
         this.spawner.update(
             dt,
             effectiveScrollSpeed,
@@ -1143,6 +1156,21 @@ export class GameMain extends Component {
         );
 
         this.refreshHud();
+    }
+
+    /** Keeps crashed hero, panicked NPCs, crackling zappers, and spinning coins alive behind Slot / Game Over screens. */
+    private updateAmbientSettlementScene(dt: number): void {
+        this.parallax.updateGameOverIdle(dt);
+        this.hero.update(dt, 0, false, () => null);
+        this.spawner.update(
+            dt,
+            0,
+            this.distanceMeters,
+            this.hero.getHitCircle(),
+            true,
+            false,
+            false
+        );
     }
 
     private cleanupBombNodes(): void {
@@ -1432,7 +1460,7 @@ export class GameMain extends Component {
     private spawnWallDebris(originX: number, originY: number): void {
         for (let i = 0; i < 16; i++) {
             const frame = `wall_debris_${i % 3}`;
-            const size = 28 + Math.floor(Math.random() * 26);
+            const size = 38 + Math.floor(Math.random() * 28);
             const node = this.assets.acquireSpriteNode(POOL_WALL_DEBRIS, 'WallDebris', frame, this.fxLayer, size, size);
             node.setPosition(originX + (Math.random() - 0.5) * 35, originY + (Math.random() - 0.5) * 180, 0);
             this.debrisList.push({
@@ -1573,7 +1601,7 @@ export class GameMain extends Component {
         this.tokenLabel.node.setPosition(-GameConfig.HALF_W + 28, GameConfig.HALF_H - 134, 0);
 
         this.buffLabel = this.createLabel('BuffLabel', '', 22, new Color(72, 238, 255, 255), this.hudGroup, true);
-        this.buffLabel.node.setPosition(0, GameConfig.HALF_H - 34, 0);
+        this.buffLabel.node.setPosition(0, GameConfig.HALF_H - 16, 0);
 
         this.pauseBtn = this.assets.createSpriteNode('PauseBtn', 'ui_btn_pause', this.hudGroup, 60, 60);
         this.pauseBtn.setPosition(GameConfig.HALF_W - 52, GameConfig.HALF_H - 48, 0);

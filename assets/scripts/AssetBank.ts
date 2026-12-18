@@ -146,8 +146,14 @@ const SPRITE_MANIFEST: Record<string, string> = {
     fx_mushroom_cloud: 'art/sprites/fx_mushroom_cloud',
     fx_wind_cone_0: 'art/sprites/fx_wind_cone_0',
     fx_wind_cone_1: 'art/sprites/fx_wind_cone_1',
+    fx_wind_cone_2: 'art/sprites/fx_wind_cone_2',
+    fx_wind_cone_3: 'art/sprites/fx_wind_cone_3',
     fx_wind_ring: 'art/sprites/fx_wind_ring',
+    fx_wind_ring_0: 'art/sprites/fx_wind_ring_0',
+    fx_wind_ring_1: 'art/sprites/fx_wind_ring_1',
     fx_wind_streak: 'art/sprites/fx_wind_streak',
+    fx_wind_streak_0: 'art/sprites/fx_wind_streak_0',
+    fx_wind_streak_1: 'art/sprites/fx_wind_streak_1',
     bullet: 'art/sprites/bullet',
     flame_0: 'art/sprites/flame_0',
     flame_1: 'art/sprites/flame_1',
@@ -340,7 +346,9 @@ export class AssetBank {
                             key.indexOf('hero') === 0 ||
                             key.indexOf('skin_') === 0 ||
                             key.indexOf('npc_') === 0 ||
-                            key.indexOf('scientist_') === 0;
+                            key.indexOf('scientist_') === 0 ||
+                            key.indexOf('fx_wind_') === 0 ||
+                            key.indexOf('wall_debris_') === 0;
                         const flt = isHdArt ? Texture2D.Filter.LINEAR : Texture2D.Filter.NEAREST;
                         sf.texture.setFilters(flt, flt);
                     }

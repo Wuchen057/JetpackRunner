@@ -31,8 +31,10 @@ interface ScientistNpc {
     alertTimer: number;
     startledTimer: number;
     state: 'calm' | 'startled' | 'panic' | 'down';
-    dir: number;      // 1 = right, -1 = left
+    dir: number;      // 1 = right (forward), -1 = left (backward)
     walkSpeed: number;
+    turnTimer: number;
+    turnsRemaining: number;
     knockVx: number;
     animTimer: number;
     frameIdx: number;
@@ -65,9 +67,9 @@ export class ParallaxBg {
 
     private loadNpcArchetypes(): void {
         const defs: Array<{ id: NpcArchetypeId; panicCount: number }> = [
-            { id: 'prof', panicCount: 3 },
-            { id: 'intern', panicCount: 4 },
-            { id: 'tech', panicCount: 4 },
+            { id: 'prof', panicCount: 6 },
+            { id: 'intern', panicCount: 6 },
+            { id: 'tech', panicCount: 6 },
         ];
         for (const d of defs) {
             const walk: SpriteFrame[] = [];
@@ -80,13 +82,10 @@ export class ParallaxBg {
                 const pf = this.assets.getFrame(`npc_${d.id}_panic_${i}`);
                 if (pf) panic.push(pf);
             }
-            // Smooth alternating panic loop: ping-pong 3-frame professor [0,1,2,1]
-            const smoothPanic =
-                panic.length === 3 ? [panic[0], panic[1], panic[2], panic[1]] : panic;
             const startled = this.assets.getFrame(`npc_${d.id}_startled`);
             const down = this.assets.getFrame(`npc_${d.id}_down`);
             if (walk.length > 0) {
-                this.archetypes.push({ id: d.id, walk, startled, panic: smoothPanic, down });
+                this.archetypes.push({ id: d.id, walk, startled, panic, down });
             }
         }
         // Fallback safety to legacy professor frames if needed
@@ -244,9 +243,31 @@ export class ParallaxBg {
     }
 
     private triggerStartledThenPanic(s: ScientistNpc, showAlert: boolean): void {
-        s.dir = 1; // face away to flee right!
-        s.node.setScale(1, 1, 1);
-        s.walkSpeed = 148 + Math.random() * 56;
+        // Randomize panic escape route for lively variety:
+        //   ~35% flee forward (right), ~30% flee backward (left),
+        //   ~20% forward then abrupt zigzag back, ~15% backward then abrupt zigzag forward!
+        const roll = Math.random();
+        const nearLeftSide = s.node.position.x < GameConfig.HERO_X + 120;
+        if (roll < 0.35) {
+            s.dir = 1;
+            s.turnsRemaining = 0;
+            s.turnTimer = 0;
+        } else if (roll < 0.65 && !nearLeftSide) {
+            s.dir = -1;
+            s.turnsRemaining = 0;
+            s.turnTimer = 0;
+        } else if (roll < 0.85 || nearLeftSide) {
+            s.dir = 1;
+            s.turnsRemaining = 1;
+            s.turnTimer = 0.65 + Math.random() * 0.7;
+        } else {
+            s.dir = -1;
+            s.turnsRemaining = 1;
+            s.turnTimer = 0.45 + Math.random() * 0.55;
+        }
+
+        s.node.setScale(s.dir, 1, 1);
+        s.walkSpeed = s.dir > 0 ? 270 + Math.random() * 95 : 195 + Math.random() * 80;
         s.frameIdx = 0;
         s.animTimer = 0;
 
@@ -339,6 +360,103 @@ export class ParallaxBg {
         }
     }
 
+    /** Live chaotic lab loop during Game Over / Slot overlays: panicked NPCs keep sprinting back & forth! */
+    public updateGameOverIdle(dt: number): void {
+        const leftBound = -this.vp.halfW + 70;
+        const rightBound = this.vp.halfW - 70;
+
+        let runningCount = 0;
+        for (const s of this.scientists) {
+            if (s.state !== 'down') runningCount++;
+        }
+        // Keep at least 2 panicked scientists dashing across the lab so the background stays lively!
+        if (runningCount < 2) {
+            this.sciSpawnTimer -= dt;
+            if (this.sciSpawnTimer <= 0) {
+                const fromLeft = Math.random() < 0.5;
+                const dir = fromLeft ? 1 : -1;
+                const spawnX = fromLeft ? -this.vp.halfW - 45 : this.vp.halfW + 45;
+                this.spawnScientistAt(spawnX, dir, 220 + Math.random() * 90, 'panic');
+                const spawned = this.scientists[this.scientists.length - 1];
+                if (spawned) {
+                    spawned.turnsRemaining = 1;
+                    spawned.turnTimer = 1.6 + Math.random() * 1.4;
+                }
+                this.sciSpawnTimer = 0.85 + Math.random() * 0.9;
+            }
+        }
+
+        for (const s of this.scientists) {
+            if (s.alertNode) {
+                s.alertTimer -= dt;
+                if (s.alertTimer <= 0) {
+                    this.assets.releaseSpriteNode(POOL_SCI_ALERT, s.alertNode, 16);
+                    s.alertNode = null;
+                }
+            }
+
+            if (s.state === 'down') {
+                if (s.knockVx > 1) {
+                    s.knockVx = Math.max(0, s.knockVx - 680 * dt);
+                    s.node.setPosition(s.node.position.x + s.knockVx * dt, GameConfig.FLOOR_Y + 30, 0);
+                }
+                continue;
+            }
+
+            if (s.state === 'calm') {
+                this.triggerStartledThenPanic(s, true);
+                continue;
+            }
+
+            if (s.state === 'startled') {
+                s.startledTimer -= dt;
+                const t = 1 - Math.max(0, s.startledTimer / 0.34);
+                const hopY = Math.sin(t * Math.PI) * 44;
+                s.node.setPosition(s.node.position.x, GameConfig.FLOOR_Y + 52 + hopY, 0);
+                if (s.startledTimer <= 0) {
+                    this.enterPanicRun(s);
+                }
+                continue;
+            }
+
+            // Panic sprint back and forth across the corridor
+            if (s.turnsRemaining > 0) {
+                s.turnTimer -= dt;
+                if (s.turnTimer <= 0) {
+                    s.turnsRemaining -= 1;
+                    s.dir = -s.dir;
+                    s.node.setScale(s.dir, 1, 1);
+                    s.walkSpeed = 220 + Math.random() * 95;
+                }
+            }
+
+            let nx = s.node.position.x + s.dir * s.walkSpeed * dt;
+            if (nx < leftBound && s.dir < 0) {
+                nx = leftBound;
+                s.dir = 1;
+                s.node.setScale(1, 1, 1);
+                s.walkSpeed = 225 + Math.random() * 90;
+                s.turnsRemaining = Math.random() < 0.45 ? 1 : 0;
+                s.turnTimer = 1.4 + Math.random() * 1.4;
+            } else if (nx > rightBound && s.dir > 0) {
+                nx = rightBound;
+                s.dir = -1;
+                s.node.setScale(-1, 1, 1);
+                s.walkSpeed = 225 + Math.random() * 90;
+                s.turnsRemaining = Math.random() < 0.45 ? 1 : 0;
+                s.turnTimer = 1.4 + Math.random() * 1.4;
+            }
+            s.node.setPosition(nx, GameConfig.FLOOR_Y + 52, 0);
+
+            s.animTimer += dt * 14;
+            if (s.animTimer >= 1 && s.archetype.panic.length > 0) {
+                s.animTimer = 0;
+                s.frameIdx = (s.frameIdx + 1) % s.archetype.panic.length;
+                s.sprite.spriteFrame = s.archetype.panic[s.frameIdx];
+            }
+        }
+    }
+
     public update(dt: number, scrollSpeed: number, heroFlying: boolean, allowSpawn = true): void {
         const W = GameConfig.DESIGN_W;
         const leftRecycleEdge = -this.vp.halfW - W * 0.65;
@@ -419,7 +537,18 @@ export class ParallaxBg {
                 this.triggerStartledThenPanic(s, true);
             }
 
-            const speedBoost = s.state === 'panic' ? (heroFlying ? 1.3 : 1.0) : 1.0;
+            // Randomized zigzag panic reversal (flee one way, then abruptly spin around!)
+            if (s.state === 'panic' && s.turnsRemaining > 0) {
+                s.turnTimer -= dt;
+                if (s.turnTimer <= 0) {
+                    s.turnsRemaining -= 1;
+                    s.dir = -s.dir;
+                    s.node.setScale(s.dir, 1, 1);
+                    s.walkSpeed = s.dir > 0 ? 275 + Math.random() * 95 : 195 + Math.random() * 80;
+                }
+            }
+
+            const speedBoost = s.state === 'panic' ? (heroFlying ? 1.25 : 1.0) : 1.0;
             const vx = -scrollSpeed + s.dir * s.walkSpeed * speedBoost;
             const nx = s.node.position.x + vx * dt;
             s.node.setPosition(nx, s.node.position.y, 0);
@@ -432,7 +561,7 @@ export class ParallaxBg {
                     s.sprite.spriteFrame = s.archetype.walk[s.frameIdx];
                 }
             } else {
-                s.animTimer += dt * (heroFlying ? 13 : 10);
+                s.animTimer += dt * (heroFlying ? 17 : 14);
                 if (s.animTimer >= 1 && s.archetype.panic.length > 0) {
                     s.animTimer = 0;
                     s.frameIdx = (s.frameIdx + 1) % s.archetype.panic.length;
@@ -478,6 +607,8 @@ export class ParallaxBg {
             state: initialState,
             dir,
             walkSpeed,
+            turnTimer: 0,
+            turnsRemaining: 0,
             knockVx: 0,
             animTimer: Math.random(),
             frameIdx: 0,

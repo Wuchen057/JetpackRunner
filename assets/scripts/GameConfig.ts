@@ -98,7 +98,7 @@ export const VEHICLE_META: Record<Exclude<VehicleType, 'none'>, { name: string; 
     },
     boots: {
         name: '弹跳飞靴',
-        hudHint: '🦘 弹跳飞靴(点击高跳)',
+        hudHint: '🦘 弹跳飞靴(点击跳跃)',
         color: [96, 250, 178],
     },
     bike: {
@@ -225,7 +225,7 @@ export const HERO_SKIN_ITEMS: HeroSkinDef[] = [
         skinId: 'deepseek',
         name: 'DeepSeek 大肥鱼 Q版',
         desc: '蓝发鲸鱼耳女仆装与俏皮鲸尾，呆毛飘逸灵动穿梭实验室',
-        price: 1200,
+        price: 0,
         icon: 'hero_ds_run_0',
     },
     {
@@ -233,7 +233,7 @@ export const HERO_SKIN_ITEMS: HeroSkinDef[] = [
         skinId: 'qwen',
         name: '千问 Q版',
         desc: '蓝紫贝雷帽与国风广袖裙装，佩戴千问徽章优雅御空飞行',
-        price: 1200,
+        price: 0,
         icon: 'hero_qw_run_0',
     },
 ];
@@ -252,7 +252,7 @@ export const SHOP_ITEMS: ShopItemDef[] = [
         id: 'bullet_plasma',
         name: '等离子蓝焰弹',
         desc: '高能电弧青蓝等离子光枪，附带离子脉冲与电击特效',
-        price: 350,
+        price: 0,
         category: 'bullet',
         bulletStyle: 'plasma',
         icon: 'jet_plasma_bullet_0',
@@ -261,7 +261,7 @@ export const SHOP_ITEMS: ShopItemDef[] = [
         id: 'bullet_rainbow',
         name: '炫彩霓虹弹幕',
         desc: '五彩棱镜霓虹星芒射线，附带闪耀晶芒与合成器音效',
-        price: 750,
+        price: 0,
         category: 'bullet',
         bulletStyle: 'rainbow',
         icon: 'jet_rainbow_bullet_0',
@@ -270,7 +270,7 @@ export const SHOP_ITEMS: ShopItemDef[] = [
         id: 'bullet_magma',
         name: '烈焰熔岩弹',
         desc: '炽热重型火山熔岩火球，伴随轰鸣喷焰与岩浆飞溅',
-        price: 1400,
+        price: 0,
         category: 'bullet',
         bulletStyle: 'magma',
         icon: 'jet_magma_bullet_0',
@@ -283,7 +283,7 @@ export const UPGRADE_DEFS: UpgradeDef[] = [
         name: '护盾核心',
         icon: 'powerup_shield',
         maxLevel: 5,
-        prices: [400, 650, 1000, 1500, 2200],
+        prices: [0, 0, 0, 0, 0],
         descByLevel: (lv) =>
             lv <= 0
                 ? 'Lv.1解锁开局自带护盾；满级破盾无敌高达 2.6 秒'
@@ -294,7 +294,7 @@ export const UPGRADE_DEFS: UpgradeDef[] = [
         name: '超导磁铁',
         icon: 'powerup_magnet',
         maxLevel: 5,
-        prices: [450, 720, 1100, 1650, 2400],
+        prices: [0, 0, 0, 0, 0],
         descByLevel: (lv) =>
             lv <= 0
                 ? 'Lv.1解锁开局磁铁(20s)；满级持续 28s 且半径 400px'
@@ -305,7 +305,7 @@ export const UPGRADE_DEFS: UpgradeDef[] = [
         name: '推进增压',
         icon: 'vehicle_box',
         maxLevel: 5,
-        prices: [420, 700, 1080, 1600, 2300],
+        prices: [0, 0, 0, 0, 0],
         descByLevel: (lv) =>
             lv <= 0
                 ? '提升护盾/磁铁道具刷新率，并加快开局超级冲刺速度'
@@ -316,7 +316,7 @@ export const UPGRADE_DEFS: UpgradeDef[] = [
         name: '金币增幅',
         icon: 'coin_0',
         maxLevel: 5,
-        prices: [500, 820, 1250, 1850, 2700],
+        prices: [0, 0, 0, 0, 0],
         descByLevel: (lv) =>
             lv <= 0
                 ? '提升阵型 PERFECT 全清奖金与结算金币额外分成'
@@ -329,21 +329,21 @@ export const CONSUMABLE_DEFS: ConsumableDef[] = [
         id: 'head_start',
         name: '超级冲刺芯片',
         desc: '下局破墙后自动无敌极速冲刺 400m（可按屏幕调整高度）',
-        price: 300,
+        price: 0,
         icon: 'flame_0',
     },
     {
         id: 'bonus_token',
         name: '幸运代币包',
         desc: '下局开局自带 +1 枚幸运代币，结算必抽老虎机',
-        price: 400,
+        price: 0,
         icon: 'coin_0',
     },
     {
         id: 'auto_revive',
         name: '紧急复活芯片',
         desc: '下局遭遇致命撞击时自动触发 1 次爆破复活并清屏',
-        price: 650,
+        price: 0,
         icon: 'powerup_shield',
     },
 ];
@@ -362,8 +362,8 @@ export const GameConfig = {
     // Hero positioning & hitbox
     HERO_X: -360,
     HERO_HALF_H: 50,
-    HERO_MIN_Y: -228, // feet resting cleanly on yellow hazard floor
-    HERO_MAX_Y: 246,  // head cleanly under ceiling girder
+    HERO_MIN_Y: -222, // feet resting cleanly on yellow hazard floor
+    HERO_MAX_Y: 242,  // head cleanly under ceiling girder
     HERO_HIT_RADIUS: 25, // forgiving arcade hitbox around torso
 
     // Classic Jetpack Joyride tuned physics
@@ -386,13 +386,13 @@ export const GameConfig = {
     COINRUSH_DURATION: 10.0,
     GREEN_DASH_DIST: 200,
     GREEN_DASH_SPEED: 1360,
-    FAST_VEHICLE_SPEED_BONUS: 220, // Equal speed boost for Bike, Monster Truck & Flying Dragon!
+    FAST_VEHICLE_SPEED_MULT: 1.2,  // 1.2x speed multiplier for Bike, Monster Truck & Flying Dragon!
     MAGNET_RADIUS: 280,
     INVULN_AFTER_SHIELD: 1.4,
     PERFECT_WAVE_BONUS: 10,
     SECTOR_DISTANCE_STEP: 1000, // Switch redrawn background every 1km
-    VEHICLE_FIRST_DIST: 800,    // First vehicle box at 800m
-    VEHICLE_INTERVAL_DIST: 400, // Then every 400m
+    VEHICLE_FIRST_DIST: 25,     // First vehicle box appears right after opening breach for instant playtesting!
+    VEHICLE_INTERVAL_DIST: 180, // Subsequent vehicle boxes every 180m when on foot
     TOKEN_FIRST_DIST: 1000,     // First spin token at 1km
     TOKEN_INTERVAL_DIST: 500,   // Then every 500m
     TIMESTOP_UNLOCK_DIST: 2000, // Time-Stop Chip unlocks after 2km

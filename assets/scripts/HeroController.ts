@@ -156,6 +156,7 @@ export class HeroController {
     private mechThrusterTimer = 0;
     private mechThrusterSfxCooldown = 0;
     private mechStompTimer = 0;
+    private dragonFireXShift = 0;
     private headStartFlameTimer = 0;
     private curSizeW = 128;
     private curSizeH = 128;
@@ -180,7 +181,7 @@ export class HeroController {
         this.assets = assets;
         this.fxRoot = fxRoot;
 
-        this.node = assets.createSpriteNode('Hero', 'hero_run_0', worldRoot, 128, 128);
+        this.node = assets.createSpriteNode('Hero', 'hero_run_0', worldRoot, 140, 140);
         this.uiTransform = this.node.getComponent(UITransform)!;
         this.sprite = this.node.getComponent(Sprite)!;
         this.opacity = this.node.addComponent(UIOpacity);
@@ -209,10 +210,10 @@ export class HeroController {
         this.riderSprite = this.riderNode.getComponent(Sprite)!;
         this.riderNode.active = false;
 
-        // Supersonic Green Wind-Dash Mach Bow-Shock Cone wrapping the hero's nose!
-        this.windConeNode = assets.createSpriteNode('GreenWindCone', 'fx_wind_cone_0', this.node, 224, 168);
+        // Supersonic Mach Bow-Shock Cone (HD 4-frame anime cyan/emerald energy cone wrapping the hero)!
+        this.windConeNode = assets.createSpriteNode('GreenWindCone', 'fx_wind_cone_0', this.node, 286, 190);
         this.windConeSprite = this.windConeNode.getComponent(Sprite)!;
-        this.windConeNode.setPosition(34, 0, 0);
+        this.windConeNode.setPosition(46, 0, 0);
         this.windConeNode.active = false;
 
         // Live high-res animated jetpack nozzle muzzle flash right under exhaust
@@ -222,9 +223,11 @@ export class HeroController {
         this.muzzleNode.setPosition(-18, -36, 0);
         this.muzzleNode.active = false;
 
-        for (let i = 0; i < 2; i++) {
+        for (let i = 0; i < 4; i++) {
             const wc = assets.getFrame(`fx_wind_cone_${i}`);
             if (wc) this.windConeFrames.push(wc);
+        }
+        for (let i = 0; i < 2; i++) {
             const hm = assets.getFrame(`hand_magnet_${i}`);
             if (hm) this.handMagnetFrames.push(hm);
         }
@@ -300,7 +303,11 @@ export class HeroController {
             const f = this.isThrusting || !this.isGrounded ? v.mech.fly[0] : v.mech.walk[0];
             if (f) this.sprite.spriteFrame = f;
         } else if (this.vehicle === 'gravity') {
-            const f = this.isGrounded ? v.gravity.run[0] : v.gravity.flip[0];
+            const f = this.isGrounded
+                ? this.gravityDir === 1 && v.gravity.ceilRun.length > 0
+                    ? v.gravity.ceilRun[0]
+                    : v.gravity.run[0]
+                : v.gravity.flip[0];
             if (f) this.sprite.spriteFrame = f;
         } else if (this.vehicle === 'boots') {
             const f = this.vy > 0 ? v.boots.jump[0] : v.boots.run[0];
@@ -351,6 +358,7 @@ export class HeroController {
         this.mechThrusterTimer = 0;
         this.mechThrusterSfxCooldown = 0;
         this.mechStompTimer = 0;
+        this.dragonFireXShift = 0;
         this.deathHazard = 'zapper';
         this.headStartFlameTimer = 0;
         this.vehFxTimer = 0;
@@ -363,7 +371,7 @@ export class HeroController {
         this.floorSfxCooldown = 0;
         this.opacity.opacity = 255;
         this.node.active = true;
-        this.setSpriteSize(128, 128);
+        this.setSpriteSize(140, 140);
         this.node.setScale(1, 1, 1);
         this.node.setPosition(GameConfig.HERO_X, GameConfig.HERO_MIN_Y, 0);
         this.node.setRotationFromEuler(0, 0, 0);
@@ -420,7 +428,7 @@ export class HeroController {
             this.setSpriteSize(160, 128);
             this.sprite.spriteFrame = this.skinBundle.breach;
         } else if (this.skinBundle.fly[0]) {
-            this.setSpriteSize(128, 128);
+            this.setSpriteSize(140, 140);
             this.sprite.spriteFrame = this.skinBundle.fly[0];
         }
     }
@@ -442,7 +450,7 @@ export class HeroController {
             this.setSpriteSize(160, 128);
             this.sprite.spriteFrame = this.skinBundle.breach;
         } else {
-            this.setSpriteSize(128, 128);
+            this.setSpriteSize(140, 140);
             this.playAnimFrames(this.skinBundle.fly, dt, 16);
         }
 
@@ -494,23 +502,23 @@ export class HeroController {
             this.assets.playSfx('sfx_jet_plasma', 0.45);
             // Dramatic bilateral violet-cyan anti-gravity phase shockwave burst on every flip!
             this.spawnGravityFlipBurst(this.node.position.x, this.node.position.y);
-        } else if (this.vehicle === 'boots' && this.bootsTapCooldown <= 0) {
-            // Instant, snappy super-high spring jump on EVERY tap (reaches ~85-92% corridor height)!
-            this.vy = 1220;
+        } else if (this.vehicle === 'boots' && this.isGrounded && this.bootsTapCooldown <= 0) {
+            // Manual tap-triggered high spring jump: quick tap reaches 400px (v0^2 / (2*1720) = 400px), hold reaches ceiling!
+            this.vy = 1173;
             this.isGrounded = false;
-            this.bootsTapCooldown = 0.16;
+            this.bootsTapCooldown = 0.14;
             this.bootsBounceFlash = 0.22;
             this.assets.playSfx('sfx_spring_boing', 0.62);
-            this.spawnColoredSparks(this.node.position.x, this.node.position.y - 46, 8, COLOR_BOOTS_SPARK);
+            this.spawnColoredSparks(this.node.position.x, GameConfig.FLOOR_Y + 12, 8, COLOR_BOOTS_SPARK);
         } else if (this.vehicle === 'bike' && this.isGrounded) {
-            // Harley motorcycle jumps cleanly to 50% of corridor height (h = 237px with g = -2000 -> v0 = 974)!
-            this.vy = 974;
+            // Harley motorcycle jumps cleanly to 260px height (h = 260px with g = -2000 -> v0 = 1020)!
+            this.vy = 1020;
             this.isGrounded = false;
             this.assets.playSfx('sfx_veh_bike_rev', 0.68);
             this.spawnColoredSparks(this.node.position.x - 42, GameConfig.FLOOR_Y + 12, 8, COLOR_BIKE_FLAME);
         } else if (this.vehicle === 'truck' && this.isGrounded) {
-            // Cthulhu monster truck leaps cleanly to 50% of corridor height (h = 237px with g = -2000 -> v0 = 974)!
-            this.vy = 974;
+            // Cthulhu monster truck leaps cleanly to 260px height (h = 260px with g = -2000 -> v0 = 1020)!
+            this.vy = 1020;
             this.isGrounded = false;
             this.assets.playSfx('sfx_veh_truck_roar', 0.68);
             this.spawnColoredSparks(this.node.position.x, GameConfig.FLOOR_Y + 14, 10, COLOR_BOOTS_SPARK);
@@ -621,7 +629,7 @@ export class HeroController {
         } else {
             const blastFrame = this.skinBundle.blast[0] ?? this.skinBundle.hit[0];
             if (blastFrame) this.sprite.spriteFrame = blastFrame;
-            this.setSpriteSize(128, 128);
+            this.setSpriteSize(140, 140);
             this.node.setRotationFromEuler(0, 0, angleDeg);
         }
         this.node.setScale(1, 1, 1);
@@ -714,7 +722,7 @@ export class HeroController {
         this.vy = 220;
         this.isGrounded = false;
         this.opacity.opacity = 255;
-        this.setSpriteSize(128, 128);
+        this.setSpriteSize(140, 140);
         this.node.setScale(1, 1, 1);
         this.node.setRotationFromEuler(0, 0, 0);
         this.node.setPosition(GameConfig.HERO_X, Math.max(this.node.position.y, -20), 0);
@@ -776,7 +784,7 @@ export class HeroController {
         this.shieldTimer = 0;
         this.gravityDir = -1;
         this.deathHazard = hazard;
-        this.setSpriteSize(128, 128);
+        this.setSpriteSize(140, 140);
         this.node.setScale(1, 1, 1);
         this.vehicleGfx.clear();
         this.riderNode.active = false;
@@ -803,8 +811,9 @@ export class HeroController {
 
     public getHitCircle(): { x: number; y: number; r: number } {
         const spec = VEHICLE_SPECS[this.isDead ? 'none' : this.vehicle];
+        const fireShift = this.vehicle === 'dragon' ? this.dragonFireXShift : 0;
         return {
-            x: this.node.position.x + spec.hitOffsetX,
+            x: this.node.position.x - fireShift + spec.hitOffsetX,
             y: this.node.position.y + spec.hitOffsetY,
             r: spec.hitRadius,
         };
@@ -814,7 +823,8 @@ export class HeroController {
         dt: number,
         scrollSpeed: number,
         isPlaying: boolean,
-        onCheckScientistHit: (bx: number, by: number) => { x: number; y: number } | null
+        onCheckScientistHit: (bx: number, by: number) => { x: number; y: number } | null,
+        onCheckMissileHit?: (bx: number, by: number) => { x: number; y: number } | null
     ): void {
         if (isPlaying && !this.isDead) {
             const dashing = this.headStartActive || this.greenDashActive;
@@ -858,7 +868,7 @@ export class HeroController {
             dt,
             isPlaying && !this.isDead && !this.headStartActive && !this.greenDashActive && this.vehicle === 'none' && this.isThrusting
         );
-        this.updateBulletsAndSparks(dt, scrollSpeed, onCheckScientistHit);
+        this.updateBulletsAndSparks(dt, scrollSpeed, onCheckScientistHit, onCheckMissileHit);
 
         if (!isPlaying && !this.isDead) {
             return;
@@ -940,10 +950,10 @@ export class HeroController {
             this.node.setRotationFromEuler(0, 0, boostTilt);
             if (this.vehicle === 'none') {
                 if (this.skinBundle.dash.length > 0) {
-                    this.setSpriteSize(224, 128);
+                    this.setSpriteSize(245, 140);
                     this.playAnimFrames(this.skinBundle.dash, dt, 16);
                 } else {
-                    this.setSpriteSize(128, 128);
+                    this.setSpriteSize(140, 140);
                     this.playAnimFrames(this.skinBundle.fly, dt, 18);
                 }
             }
@@ -977,11 +987,11 @@ export class HeroController {
             return;
         }
         if (this.vehicle === 'bike') {
-            this.updateHarleyBike(dt, scrollSpeed);
+            this.updateHarleyBike(dt, scrollSpeed, onCheckScientistHit);
             return;
         }
         if (this.vehicle === 'truck') {
-            this.updateMonsterTruck(dt, scrollSpeed);
+            this.updateMonsterTruck(dt, scrollSpeed, onCheckScientistHit);
             return;
         }
         if (this.vehicle === 'dragon') {
@@ -1030,7 +1040,7 @@ export class HeroController {
 
         // Sprite state animation: seamlessly switches between normal poses & integrated Handheld-Magnet poses!
         const useIntegratedMagnet = this.magnetTimer > 0 && this.skinBundle.magRun.length > 0;
-        this.setSpriteSize(useIntegratedMagnet ? 160 : 128, 128);
+        this.setSpriteSize(useIntegratedMagnet ? 175 : 140, 140);
 
         if (this.isThrusting) {
             const flyFrames = useIntegratedMagnet && this.skinBundle.magFly.length > 0 ? this.skinBundle.magFly : this.skinBundle.fly;
@@ -1069,8 +1079,11 @@ export class HeroController {
         }
         this.isGrounded = onSurface;
 
+        const hasCeilArt = gravFrames.ceilRun.length > 0;
         this.node.setPosition(GameConfig.HERO_X + spec.xOffset, ny, 0);
-        this.node.setScale(1, this.gravityDir === 1 ? -1 : 1, 1);
+        // Use dedicated upside-down ceiling sprite (scaleY = 1) whenever available; only flip scaleY as fallback!
+        const flipScaleY = this.gravityDir === 1 && !hasCeilArt ? -1 : 1;
+        this.node.setScale(1, flipScaleY, 1);
         this.node.setRotationFromEuler(0, 0, onSurface ? 0 : this.gravityDir * -6);
 
         // Live Gravity Suit VFX: magnetic levitation sole sparks on floor/ceiling + quantum warp trail while flipping!
@@ -1122,13 +1135,15 @@ export class HeroController {
             }
         }
 
-        // Steady non-flickering cruising pose on floor/ceiling when no flip is happening!
+        // Smooth alternating leg sprint on both floor AND dedicated inverted ceiling sprites!
         if (onSurface) {
-            if (gravFrames.run[0]) {
-                this.sprite.spriteFrame = gravFrames.run[0];
+            if (this.gravityDir === 1 && hasCeilArt) {
+                this.playAnimFrames(gravFrames.ceilRun, dt, 12);
+            } else {
+                this.playAnimFrames(gravFrames.run, dt, 11);
             }
         } else {
-            this.playAnimFrames(gravFrames.flip, dt, 10);
+            this.playAnimFrames(gravFrames.flip, dt, 11);
         }
     }
 
@@ -1171,30 +1186,30 @@ export class HeroController {
         this.node.setPosition(GameConfig.HERO_X + spec.xOffset, ny, 0);
         this.node.setRotationFromEuler(0, 0, this.isGrounded ? 0 : Math.max(-8, Math.min(8, -this.vy * 0.011)));
 
-        // Hover jet thruster particles + dedicated mech thruster roar & heavy incendiary flame-shell barrage!
+        // Hover jet thruster particles + dedicated mech thruster roar & horizontal forward gatling fire!
         if (this.isThrusting) {
             this.mechThrusterTimer -= dt;
             if (this.mechThrusterTimer <= 0) {
-                this.mechThrusterTimer = 0.026;
-                this.spawnMechThrusterPlume(GameConfig.HERO_X - 54, ny - 16);
+                this.mechThrusterTimer = 0.015;
+                this.spawnMechThrusterPlume(GameConfig.HERO_X - 58, ny - 20);
             }
             if (this.mechThrusterSfxCooldown <= 0) {
-                this.assets.playSfx('sfx_mech_thruster', 0.42);
-                this.mechThrusterSfxCooldown = 0.155;
+                this.assets.playSfx('sfx_mech_thruster', 0.45);
+                this.mechThrusterSfxCooldown = 0.15;
             }
             this.bulletCooldown -= dt;
             if (this.bulletCooldown <= 0) {
                 this.spawnMechShells();
-                this.bulletCooldown = 0.085;
+                this.bulletCooldown = 0.078;
             }
             if (this.fireSfxCooldown <= 0) {
                 this.assets.playSfx('sfx_mech_cannon', 0.46);
-                this.fireSfxCooldown = 0.135;
+                this.fireSfxCooldown = 0.13;
             }
         }
 
-        // Heavy Mech: rock-steady cruising pose on ground when idle (zero frame-swap flicker!);
-        // animates blazing hover+cannon fire only when thrusting or airborne!
+        // Heavy Mech: alternating bipedal walk cycle on ground (left-right footsteps!);
+        // switches to blazing hover+gatling fire when thrusting or airborne!
         this.mechStompTimer = Math.max(0, this.mechStompTimer - dt);
         if (this.isThrusting || !this.isGrounded) {
             this.setSpriteSize(184, 164);
@@ -1204,13 +1219,12 @@ export class HeroController {
             this.sprite.spriteFrame = mechFrames.stomp;
         } else {
             this.setSpriteSize(164, 164);
-            if (mechFrames.walk[0]) {
-                this.sprite.spriteFrame = mechFrames.walk[0];
-            }
+            const walkFps = 8.5 + Math.max(0, scrollSpeed - GameConfig.BASE_SPEED) * 0.012;
+            this.playAnimFrames(mechFrames.walk, dt, walkFps);
         }
     }
 
-    private updateSpringBoots(dt: number, _scrollSpeed: number): void {
+    private updateSpringBoots(dt: number, scrollSpeed: number): void {
         const spec = VEHICLE_SPECS.boots;
         const bootsFrames = this.skinBundle.vehicles.boots;
         const floorY = GameConfig.FLOOR_Y + spec.floorOffsetY;
@@ -1219,9 +1233,8 @@ export class HeroController {
         this.bootsBounceFlash = Math.max(0, this.bootsBounceFlash - dt);
         this.bootsTapCooldown = Math.max(0, this.bootsTapCooldown - dt);
 
-        // Joyful, high-soaring arcade spring bounce physics!
-        // Holding while rising grants lighter hang-time gravity (-1320) so jumps soar up to ~90% corridor height;
-        // releasing gives crisp arc (-1720 up, -1850 down), and tapping anytime triggers an immediate high spring leap!
+        // Manual spring-boot physics: runs smoothly on ground without auto-bouncing;
+        // player taps screen to trigger the full high-soaring spring jump (~85-92% corridor height)!
         let accel = -1850;
         if (this.vy > 0) {
             accel = this.isThrusting ? -1320 : -1720;
@@ -1232,45 +1245,69 @@ export class HeroController {
         let ny = this.node.position.y + this.vy * dt;
         if (ny <= floorY) {
             ny = floorY;
-            // Energetic floor auto-rebound (~80-88% of corridor height even without tapping!)
-            this.vy = this.isThrusting ? 1200 : 1140;
-            this.isGrounded = false;
-            this.bootsBounceFlash = 0.2;
-            this.assets.playSfx('sfx_spring_boing', 0.48);
-            this.spawnColoredSparks(GameConfig.HERO_X, GameConfig.FLOOR_Y + 12, 7, COLOR_BOOTS_SPARK);
+            this.vy = 0;
+            this.isGrounded = true;
         } else {
             this.isGrounded = false;
         }
         if (ny >= ceilY) {
             ny = ceilY;
-            if (this.vy > 0) this.vy = -120;
+            if (this.vy > 0) this.vy = -80;
         }
 
-        const squash = this.bootsBounceFlash > 0 ? 1 + this.bootsBounceFlash * 0.9 : 1;
+        const squash = this.bootsBounceFlash > 0 ? 1 + this.bootsBounceFlash * 0.75 : 1;
         this.node.setScale(1 / Math.sqrt(squash), squash, 1);
         this.node.setPosition(GameConfig.HERO_X + spec.xOffset, ny, 0);
-        this.node.setRotationFromEuler(0, 0, Math.max(-14, Math.min(14, -this.vy * 0.014)));
+        this.node.setRotationFromEuler(0, 0, this.isGrounded ? 0 : Math.max(-12, Math.min(12, -this.vy * 0.012)));
 
         if (bootsFrames.integrated) {
             if (this.bootsBounceFlash > 0.11 && bootsFrames.charge[0]) {
                 this.setSpriteSize(128, 128);
                 this.sprite.spriteFrame = bootsFrames.charge[0];
-            } else if (this.vy > 80 && bootsFrames.jump[0]) {
+            } else if (!this.isGrounded && this.vy > 60 && bootsFrames.jump[0]) {
                 this.setSpriteSize(128, 140);
                 this.sprite.spriteFrame = bootsFrames.jump[0];
+            } else if (this.isGrounded && bootsFrames.run.length > 0) {
+                this.setSpriteSize(128, 128);
+                const fps = 10 + Math.max(0, scrollSpeed - GameConfig.BASE_SPEED) * 0.012;
+                this.playAnimFrames(bootsFrames.run, dt, fps);
             } else if (bootsFrames.run[0]) {
                 this.setSpriteSize(128, 128);
                 this.sprite.spriteFrame = bootsFrames.run[0];
             }
-        } else if (this.vy > 0 && this.skinBundle.fly[0]) {
+        } else if (!this.isGrounded && this.vy > 0 && this.skinBundle.fly[0]) {
             this.sprite.spriteFrame = this.skinBundle.fly[0];
+        } else if (this.isGrounded && this.skinBundle.run.length > 0) {
+            this.playAnimFrames(this.skinBundle.run, dt, 11);
         } else if (this.skinBundle.fall[0]) {
             this.sprite.spriteFrame = this.skinBundle.fall[0];
         }
     }
 
+    /** Knocks down lab scientists directly struck by ground vehicles (Harley Bike / Monster Truck)! */
+    private checkGroundVehicleRamScientists(
+        vehX: number,
+        vehY: number,
+        onCheckScientistHit: (bx: number, by: number) => { x: number; y: number } | null
+    ): void {
+        if (vehY > GameConfig.FLOOR_Y + 135) return;
+        const probeY = GameConfig.FLOOR_Y + 40;
+        const probes = [vehX + 82, vehX + 36, vehX - 14];
+        for (const px of probes) {
+            const hitPos = onCheckScientistHit(px, probeY);
+            if (hitPos) {
+                this.spawnImpactSparks(hitPos.x, hitPos.y, 5, 'classic');
+                this.assets.playSfx('sfx_hit', 0.42);
+            }
+        }
+    }
+
     /** 凶猛机车: Harley cruiser driving on floor, blasting red exhaust flame; tap when grounded to jump 50% corridor height! */
-    private updateHarleyBike(dt: number, scrollSpeed: number): void {
+    private updateHarleyBike(
+        dt: number,
+        scrollSpeed: number,
+        onCheckScientistHit: (bx: number, by: number) => { x: number; y: number } | null
+    ): void {
         const spec = VEHICLE_SPECS.bike;
         const bikeFrames = this.skinBundle.vehicles.bike;
         this.node.setScale(1, 1, 1);
@@ -1354,17 +1391,23 @@ export class HeroController {
             this.vehSfxCooldown = 0.165;
         }
 
-        // Harley Bike: rock-steady cruising frame on ground with zero frame-swap flicker;
-        // switches cleanly to wheelie jump pose only when player taps to leap!
+        // Harley Bike: zero-flicker rock-steady chassis with smooth rolling spiked wheels on ground;
+        // switches cleanly to wheelie jump pose when player taps to leap!
         if (!this.isGrounded && bikeFrames.jump[0]) {
             this.sprite.spriteFrame = bikeFrames.jump[0];
-        } else if (bikeFrames.drive[0]) {
-            this.sprite.spriteFrame = bikeFrames.drive[0];
+        } else if (bikeFrames.drive.length > 0) {
+            const wheelFps = 16 + Math.max(0, scrollSpeed - GameConfig.BASE_SPEED) * 0.015;
+            this.playAnimFrames(bikeFrames.drive, dt, wheelFps);
         }
+        this.checkGroundVehicleRamScientists(GameConfig.HERO_X + spec.xOffset, ny, onCheckScientistHit);
     }
 
     /** 怪兽卡车: Cthulhu-octopus monster truck; tap when grounded to jump 50% corridor height with heavy stomp! */
-    private updateMonsterTruck(dt: number, scrollSpeed: number): void {
+    private updateMonsterTruck(
+        dt: number,
+        scrollSpeed: number,
+        onCheckScientistHit: (bx: number, by: number) => { x: number; y: number } | null
+    ): void {
         const spec = VEHICLE_SPECS.truck;
         const truckFrames = this.skinBundle.vehicles.truck;
         this.node.setScale(1, 1, 1);
@@ -1429,13 +1472,15 @@ export class HeroController {
             this.vehSfxCooldown = 1.1;
         }
 
-        // Monster Truck: rock-steady cruising frame on ground with zero frame-swap flicker;
-        // switches cleanly to airborne leap pose only when player taps to jump!
+        // Monster Truck: zero-flicker rock-steady chassis with perspective-rolling monster tires on ground;
+        // switches cleanly to airborne leap pose when player taps to jump!
         if (!this.isGrounded && truckFrames.jump[0]) {
             this.sprite.spriteFrame = truckFrames.jump[0];
-        } else if (truckFrames.drive[0]) {
-            this.sprite.spriteFrame = truckFrames.drive[0];
+        } else if (truckFrames.drive.length > 0) {
+            const wheelFps = 14 + Math.max(0, scrollSpeed - GameConfig.BASE_SPEED) * 0.014;
+            this.playAnimFrames(truckFrames.drive, dt, wheelFps);
         }
+        this.checkGroundVehicleRamScientists(GameConfig.HERO_X + spec.xOffset, ny, onCheckScientistHit);
     }
 
     /** 无敌飞龙: Undulating flying dragon with hero seated on head; press/hold to climb, release to descend smoothly! */
@@ -1462,7 +1507,21 @@ export class HeroController {
         this.isGrounded = false;
 
         const dragonX = GameConfig.HERO_X + spec.xOffset;
-        this.node.setPosition(dragonX, ny, 0);
+        const breathingFire = this.isThrusting && this.vy > 70 && !!dragonFrames.fire;
+        if (breathingFire && dragonFrames.fire) {
+            // Expanded fire-breath canvas (1220x296 -> 610x148) shifted +73px right so dragon body & rider stay 100% locked!
+            this.dragonFireXShift = 73;
+            this.setSpriteSize(610, 148);
+            this.node.setPosition(dragonX + this.dragonFireXShift, ny, 0);
+            this.sprite.spriteFrame = dragonFrames.fire;
+        } else {
+            this.dragonFireXShift = 0;
+            this.setSpriteSize(spec.width, spec.height);
+            this.node.setPosition(dragonX, ny, 0);
+            if (dragonFrames.fly.length > 0) {
+                this.playAnimFrames(dragonFrames.fly, dt, this.isThrusting ? 12 : 8);
+            }
+        }
         const pitch = Math.max(-18, Math.min(18, this.vy * 0.032));
         this.node.setRotationFromEuler(0, 0, pitch);
 
@@ -1474,10 +1533,16 @@ export class HeroController {
             const sNode = this.assets.acquireSpriteNode(
                 POOL_SPARK,
                 isWindRibbon ? 'DragonWind' : 'DragonAura',
-                isWindRibbon ? 'fx_wind_streak' : Math.random() < 0.5 ? 'jet_classic_spark_0' : 'jet_magma_spark_1',
+                isWindRibbon
+                    ? Math.random() < 0.5
+                        ? 'fx_wind_streak_0'
+                        : 'fx_wind_streak_1'
+                    : Math.random() < 0.5
+                    ? 'jet_classic_spark_0'
+                    : 'jet_magma_spark_1',
                 this.fxRoot,
-                isWindRibbon ? 96 : 34,
-                isWindRibbon ? 18 : 34
+                isWindRibbon ? 106 : 34,
+                isWindRibbon ? 40 : 34
             );
             const emitX = isWindRibbon ? dragonX + 70 + (Math.random() - 0.5) * 120 : dragonX - 198;
             const emitY = ny + (Math.random() - 0.5) * (isWindRibbon ? 72 : 30);
@@ -1493,45 +1558,41 @@ export class HeroController {
                 spinSpeed: isWindRibbon ? 0 : 280,
             });
         }
-
-        if (this.isThrusting && this.vy > 70 && dragonFrames.fire) {
-            this.sprite.spriteFrame = dragonFrames.fire;
-        } else if (dragonFrames.fly.length > 0) {
-            this.playAnimFrames(dragonFrames.fly, dt, this.isThrusting ? 12 : 8);
-        }
     }
 
-    /** Supersonic Green Wind-Vortex ("绿色风遁·破空") razor air-slice streaks & expanding Mach wake rings! */
+    /** Supersonic Cyan-Emerald Mach Shockwave ("超音速破空") razor speed blades & expanding sonic rings! */
     private spawnGreenWindDashFx(x: number, y: number): void {
-        // High-velocity razor-sharp air-slicing slipstream lines peeling back off the Mach cone!
+        // High-velocity razor-sharp HD cyan/emerald speed blades peeling back off the Mach cone!
         for (let k = 0; k < 2; k++) {
             const side = k === 0 ? 1 : -1;
-            const wNode = this.assets.acquireSpriteNode(POOL_SPARK, 'GreenWind', 'fx_wind_streak', this.fxRoot, 144, 24);
-            wNode.setPosition(x + 28 + (Math.random() - 0.5) * 28, y + side * (22 + Math.random() * 44), 0);
+            const bladeKey = Math.random() < 0.5 ? 'fx_wind_streak_0' : 'fx_wind_streak_1';
+            const wNode = this.assets.acquireSpriteNode(POOL_SPARK, 'GreenWind', bladeKey, this.fxRoot, 154, 58);
+            wNode.setPosition(x + 24 + (Math.random() - 0.5) * 32, y + side * (24 + Math.random() * 48), 0);
             wNode.getComponent(Sprite)!.color = COLOR_WHITE;
             this.sparks.push({
                 node: wNode,
-                vx: -1150 - Math.random() * 380,
-                vy: side * (28 + Math.random() * 45),
+                vx: -1180 - Math.random() * 420,
+                vy: side * (24 + Math.random() * 42),
                 life: 0,
-                maxLife: 0.18,
+                maxLife: 0.2,
                 gravity: 0,
                 spinSpeed: 0,
             });
         }
-        // Periodic supersonic emerald Mach shockwave ring left in the hero's wake!
+        // Periodic supersonic cyan/emerald Mach sonic boom ring left in the hero's wake!
         this.windRingTimer += 0.024;
-        if (this.windRingTimer >= 0.095) {
+        if (this.windRingTimer >= 0.092) {
             this.windRingTimer = 0;
-            const rNode = this.assets.acquireSpriteNode(POOL_SPARK, 'WindMachRing', 'fx_wind_ring', this.fxRoot, 76, 134);
-            rNode.setPosition(x - 16, y, 0);
+            const ringKey = Math.random() < 0.5 ? 'fx_wind_ring_0' : 'fx_wind_ring_1';
+            const rNode = this.assets.acquireSpriteNode(POOL_SPARK, 'WindMachRing', ringKey, this.fxRoot, 96, 156);
+            rNode.setPosition(x - 18, y, 0);
             rNode.getComponent(Sprite)!.color = COLOR_WHITE;
             this.sparks.push({
                 node: rNode,
-                vx: -620,
+                vx: -640,
                 vy: 0,
                 life: 0,
-                maxLife: 0.26,
+                maxLife: 0.28,
                 gravity: 0,
                 spinSpeed: 0,
             });
@@ -1565,27 +1626,70 @@ export class HeroController {
     }
 
     private spawnMechThrusterPlume(x: number, y: number): void {
-        // Layered rocket exhaust: blazing orange-gold outer plume + occasional hot cyan core spark!
-        const isCore = Math.random() < 0.35;
-        const fNode = this.assets.acquireSpriteNode(
+        // Powerful multi-layered heavy rocket jet exhaust: roaring outer flame + white-hot core + downward spark spray!
+        const outerFlame = this.assets.acquireSpriteNode(
             POOL_SPARK,
-            'MechJet',
-            isCore ? 'jet_plasma_spark_0' : Math.random() < 0.5 ? 'jet_magma_muzzle_0' : 'jet_magma_muzzle_1',
+            'MechJetOuter',
+            Math.random() < 0.5 ? 'jet_magma_muzzle_0' : 'jet_magma_muzzle_1',
             this.fxRoot,
-            isCore ? 26 : 36,
-            isCore ? 26 : 36
+            66,
+            66
         );
-        fNode.setPosition(x + (Math.random() - 0.5) * 12, y + (Math.random() - 0.5) * 8, 0);
-        fNode.getComponent(Sprite)!.color = isCore ? COLOR_PLASMA_SPARK : COLOR_MAGMA_BULLET;
+        outerFlame.setPosition(x + (Math.random() - 0.5) * 14, y + (Math.random() - 0.5) * 10, 0);
+        outerFlame.getComponent(Sprite)!.color = COLOR_WHITE;
         this.sparks.push({
-            node: fNode,
-            vx: -230 + (Math.random() - 0.5) * 70,
-            vy: -340 - Math.random() * 140,
+            node: outerFlame,
+            vx: -340 + (Math.random() - 0.5) * 90,
+            vy: -480 - Math.random() * 190,
             life: 0,
-            maxLife: 0.19,
+            maxLife: 0.24,
             gravity: 0,
-            spinSpeed: 220,
+            spinSpeed: 240,
         });
+
+        // Superheated bright plasma-gold inner jet core
+        const core = this.assets.acquireSpriteNode(
+            POOL_SPARK,
+            'MechJetCore',
+            Math.random() < 0.5 ? 'jet_classic_muzzle_0' : 'jet_plasma_spark_0',
+            this.fxRoot,
+            44,
+            44
+        );
+        core.setPosition(x + 4 + (Math.random() - 0.5) * 8, y + 4 + (Math.random() - 0.5) * 8, 0);
+        core.getComponent(Sprite)!.color = COLOR_MUZZLE_FLASH;
+        this.sparks.push({
+            node: core,
+            vx: -280 + (Math.random() - 0.5) * 70,
+            vy: -420 - Math.random() * 160,
+            life: 0,
+            maxLife: 0.16,
+            gravity: 0,
+            spinSpeed: -320,
+        });
+
+        // Fiery downward ember sparks
+        if (Math.random() < 0.75) {
+            const ember = this.assets.acquireSpriteNode(
+                POOL_SPARK,
+                'MechJetEmber',
+                Math.random() < 0.5 ? 'jet_magma_spark_0' : 'jet_magma_spark_1',
+                this.fxRoot,
+                32,
+                32
+            );
+            ember.setPosition(x - 6 + (Math.random() - 0.5) * 16, y - 8, 0);
+            ember.getComponent(Sprite)!.color = COLOR_MECH_SHELL;
+            this.sparks.push({
+                node: ember,
+                vx: -420 - Math.random() * 160,
+                vy: -520 - Math.random() * 180,
+                life: 0,
+                maxLife: 0.28,
+                gravity: -400,
+                spinSpeed: 480,
+            });
+        }
     }
 
     private spawnMechGroundSlamSparks(x: number, y: number): void {
@@ -1637,39 +1741,39 @@ export class HeroController {
     }
 
     private spawnMechShells(): void {
-        const muzzleX = this.node.position.x + 64;
-        const muzzleY = this.node.position.y - 4;
+        const muzzleX = this.node.position.x + 74;
+        const muzzleY = this.node.position.y + 4;
 
-        // Blazing heavy rotary gatling muzzle burst
+        // Blazing heavy rotary gatling muzzle burst right at horizontal barrel tip
         const flash = this.assets.acquireSpriteNode(
             POOL_SPARK,
             'MechMuzzle',
             Math.random() < 0.5 ? 'jet_magma_muzzle_0' : 'jet_magma_muzzle_1',
             this.fxRoot,
-            54,
-            54
+            56,
+            56
         );
-        flash.setPosition(muzzleX + 6, muzzleY - 4, 0);
+        flash.setPosition(muzzleX + 8, muzzleY, 0);
         flash.getComponent(Sprite)!.color = COLOR_WHITE;
         this.sparks.push({
             node: flash,
-            vx: 80,
-            vy: -120,
+            vx: 160,
+            vy: (Math.random() - 0.5) * 40,
             life: 0,
-            maxLife: 0.12,
+            maxLife: 0.11,
             gravity: 0,
             spinSpeed: 260,
         });
 
-        // Eject heavy golden gatling brass shell casing from breech!
-        if (Math.random() < 0.75) {
+        // Eject heavy golden gatling brass shell casing backward-up from breech!
+        if (Math.random() < 0.78) {
             const shell = this.assets.acquireSpriteNode(POOL_SPARK, 'MechBrassShell', 'jet_classic_shell', this.fxRoot, 24, 24);
-            shell.setPosition(muzzleX - 24, muzzleY + 6, 0);
+            shell.setPosition(muzzleX - 30, muzzleY + 6, 0);
             shell.getComponent(Sprite)!.color = COLOR_WHITE;
             this.sparks.push({
                 node: shell,
-                vx: -120 - Math.random() * 120,
-                vy: 140 + Math.random() * 130,
+                vx: -140 - Math.random() * 120,
+                vy: 150 + Math.random() * 130,
                 life: 0,
                 maxLife: 0.5,
                 gravity: -1200,
@@ -1677,12 +1781,15 @@ export class HeroController {
             });
         }
 
-        // Twin blazing heavy incendiary flame shells firing forward-downward
+        // Twin blazing heavy incendiary rounds firing HORIZONTALLY FORWARD straight along the gatling barrel!
         const frames = this.jetBulletFrames.magma;
-        for (const spread of [-10, 12]) {
-            const bNode = this.assets.acquireSpriteNode(POOL_BULLET, 'MechShell', 'jet_magma_bullet_0', this.fxRoot, 34, 48);
-            bNode.setPosition(muzzleX + spread * 0.4, muzzleY - 10, 0);
-            bNode.setRotationFromEuler(0, 0, -spread * 0.6);
+        for (const spreadY of [-7, 7]) {
+            const vx = 1160 + Math.random() * 160;
+            const vy = spreadY * 3.5 + (Math.random() - 0.5) * 35;
+            const angleDeg = Math.atan2(vx, -vy) * (180 / Math.PI);
+            const bNode = this.assets.acquireSpriteNode(POOL_BULLET, 'MechShell', 'jet_magma_bullet_0', this.fxRoot, 30, 48);
+            bNode.setPosition(muzzleX + 10, muzzleY + spreadY, 0);
+            bNode.setRotationFromEuler(0, 0, angleDeg);
             const sp = bNode.getComponent(Sprite)!;
             sp.color = COLOR_WHITE;
             this.bullets.push({
@@ -1691,10 +1798,10 @@ export class HeroController {
                 frames,
                 animTimer: 0,
                 frameIdx: 0,
-                vx: 140 + spread * 6 + (Math.random() - 0.5) * 60,
-                vy: -960 - Math.random() * 180,
+                vx,
+                vy,
                 life: 0,
-                maxLife: 0.72,
+                maxLife: 0.85,
                 style: 'magma',
                 isMechShell: true,
             });
@@ -1796,6 +1903,24 @@ export class HeroController {
         }
     }
 
+    /** Exact pixel-calibrated jetpack nozzle exit offset per Hero Skin (and Magnet pose) relative to hero center! */
+    private getJetpackNozzleOffset(): { x: number; y: number } {
+        const useMag =
+            this.magnetTimer > 0 &&
+            this.vehicle === 'none' &&
+            !this.headStartActive &&
+            !this.greenDashActive &&
+            this.skinBundle.magFly.length > 0;
+        if (this.skinId === 'deepseek') {
+            return useMag ? { x: -30, y: -1 } : { x: -14, y: -2 };
+        }
+        if (this.skinId === 'qwen') {
+            return useMag ? { x: -28, y: -4 } : { x: -12, y: -8 };
+        }
+        // Classic agent jetpack nozzle
+        return useMag ? { x: -39, y: -8 } : { x: -26, y: -13 };
+    }
+
     private updateMuzzleFlash(dt: number, active: boolean): void {
         if (!active) {
             if (this.muzzleNode.active) this.muzzleNode.active = false;
@@ -1813,12 +1938,13 @@ export class HeroController {
         this.muzzleSprite.spriteFrame = frames[this.muzzleFrameIdx];
         this.muzzleSprite.color = COLOR_WHITE;
 
-        const size = this.bulletStyle === 'magma' ? 80 : this.bulletStyle === 'rainbow' ? 74 : 68;
+        const size = this.bulletStyle === 'magma' ? 76 : this.bulletStyle === 'rainbow' ? 70 : 64;
         this.muzzleUi.setContentSize(size, size);
         const pulse = 0.9 + Math.random() * 0.25;
         this.muzzleNode.setScale(pulse, pulse, 1);
-        this.muzzleNode.setPosition(-18 + (Math.random() - 0.5) * 4, -38 + (Math.random() - 0.5) * 4, 0);
-        this.muzzleNode.setRotationFromEuler(0, 0, (Math.random() - 0.5) * 28);
+        const noz = this.getJetpackNozzleOffset();
+        this.muzzleNode.setPosition(noz.x + (Math.random() - 0.5) * 3, noz.y - 6 + (Math.random() - 0.5) * 3, 0);
+        this.muzzleNode.setRotationFromEuler(0, 0, (Math.random() - 0.5) * 24);
     }
 
     private advanceRunAnim(dt: number, fps: number): void {
@@ -1832,8 +1958,9 @@ export class HeroController {
 
     private spawnJetpackBullet(): void {
         const style = this.bulletStyle;
-        const px = this.node.position.x - 16 + (Math.random() * 14 - 7);
-        const py = this.node.position.y - 32;
+        const noz = this.getJetpackNozzleOffset();
+        const px = this.node.position.x + noz.x + (Math.random() * 10 - 5);
+        const py = this.node.position.y + noz.y - 10;
 
         const frames = this.jetBulletFrames[style];
         const bw = style === 'magma' ? 40 : style === 'rainbow' ? 36 : style === 'plasma' ? 32 : 28;
@@ -1972,7 +2099,8 @@ export class HeroController {
     private updateBulletsAndSparks(
         dt: number,
         scrollSpeed: number,
-        onCheckScientistHit: (bx: number, by: number) => { x: number; y: number } | null
+        onCheckScientistHit: (bx: number, by: number) => { x: number; y: number } | null,
+        onCheckMissileHit?: (bx: number, by: number) => { x: number; y: number } | null
     ): void {
         for (let i = this.bullets.length - 1; i >= 0; i--) {
             const b = this.bullets[i];
@@ -1985,9 +2113,21 @@ export class HeroController {
                     b.sprite.spriteFrame = b.frames[b.frameIdx];
                 }
             }
-            const nx = b.node.position.x + (b.vx - scrollSpeed * 0.12) * dt;
+            const nx = b.node.position.x + (b.isMechShell ? b.vx : b.vx - scrollSpeed * 0.12) * dt;
             const ny = b.node.position.y + b.vy * dt;
             b.node.setPosition(nx, ny, 0);
+
+            if (b.isMechShell && onCheckMissileHit) {
+                const mHit = onCheckMissileHit(nx, ny);
+                if (mHit) {
+                    this.spawnImpactSparks(mHit.x, mHit.y, 6, 'magma');
+                    b.sprite.color = COLOR_WHITE;
+                    b.node.setRotationFromEuler(0, 0, 0);
+                    this.assets.releaseSpriteNode(POOL_BULLET, b.node, 96);
+                    this.bullets.splice(i, 1);
+                    continue;
+                }
+            }
 
             const hitPos = onCheckScientistHit(nx, ny);
             if (hitPos) {
@@ -2047,46 +2187,36 @@ export class HeroController {
     }
 
     private updateAuras(dt: number): void {
-        const showShield = (this.hasShield || this.headStartActive || this.greenDashActive || this.timeStopTimer > 0) && !this.isDead;
+        // Note: Green Wind-Dash now uses the dedicated HD 4-frame Mach shockwave cone sprite (no flat green circle!).
+        const showShield = (this.hasShield || this.headStartActive || this.timeStopTimer > 0) && !this.isDead;
         const showMagnet = this.magnetTimer > 0 && !this.isDead;
 
-        if (showShield || this.shieldAuraDrawn) {
+        if (showShield || this.greenDashActive || this.shieldAuraDrawn) {
             this.auraPulse += dt * 6;
         }
 
         const spec = VEHICLE_SPECS[this.vehicle];
 
-        // Enlarged full-enclosure Energy Shield / Green Dash Barrier / Purple Time-Stop Ring!
+        // Enlarged full-enclosure Energy Shield / Head-Start Barrier / Purple Time-Stop Ring!
+        const fireShift = this.vehicle === 'dragon' ? this.dragonFireXShift : 0;
         if (showShield) {
             this.shieldGfx.clear();
-            const cx = spec.shieldCenterX;
+            const cx = spec.shieldCenterX - fireShift;
             const cy = spec.shieldCenterY;
             const baseR =
-                this.vehicle === 'none' && (this.headStartActive || this.greenDashActive)
+                this.vehicle === 'none' && this.headStartActive
                     ? 84
                     : spec.shieldRadius;
             const r = baseR + Math.sin(this.auraPulse) * 3.5;
 
-            if (this.greenDashActive) {
-                // Glowing emerald wind-barrier sphere!
-                this.shieldGfx.lineWidth = 5.5;
-                this.shieldGfx.strokeColor = COLOR_GREEN_DASH_STROKE;
-                this.shieldGfx.fillColor = COLOR_GREEN_DASH_FILL;
-                this.shieldGfx.circle(cx, cy, r);
-                this.shieldGfx.fill();
-                this.shieldGfx.stroke();
-                this.shieldGfx.lineWidth = 2.5;
-                this.shieldGfx.strokeColor = COLOR_VEH_BOOTS_STROKE;
-                this.shieldGfx.circle(cx, cy, r - 8);
-                this.shieldGfx.stroke();
-            } else if (this.headStartActive) {
+            if (this.headStartActive) {
                 this.shieldGfx.lineWidth = 5;
                 this.shieldGfx.strokeColor = COLOR_HEADSTART_STROKE;
                 this.shieldGfx.fillColor = COLOR_HEADSTART_FILL;
                 this.shieldGfx.circle(cx, cy, r);
                 this.shieldGfx.fill();
                 this.shieldGfx.stroke();
-            } else if (this.hasShield) {
+            } else if (this.hasShield && !this.greenDashActive) {
                 this.shieldGfx.lineWidth = 4.5;
                 this.shieldGfx.strokeColor = COLOR_SHIELD_STROKE;
                 this.shieldGfx.fillColor = COLOR_SHIELD_FILL;
@@ -2113,28 +2243,29 @@ export class HeroController {
             this.shieldAuraDrawn = false;
         }
 
-        // Supersonic Green Wind-Dash Nose Bow-Shock Cone wrapping the hero!
+        // Supersonic HD 4-frame Cyan/Emerald Mach Bow-Shock Cone wrapping the hero!
         if (this.greenDashActive && !this.isDead) {
             this.windConeNode.active = true;
-            this.windConeAnimTimer += dt * 24;
+            this.windConeAnimTimer += dt * 18;
             if (this.windConeAnimTimer >= 1 && this.windConeFrames.length > 0) {
                 this.windConeAnimTimer = 0;
                 this.windConeFrameIdx = (this.windConeFrameIdx + 1) % this.windConeFrames.length;
                 this.windConeSprite.spriteFrame = this.windConeFrames[this.windConeFrameIdx];
             }
-            const pulseX = 1.0 + Math.sin(this.auraPulse * 3.2) * 0.08;
-            const pulseY = 1.0 + Math.cos(this.auraPulse * 2.8) * 0.06;
+            const pulseX = 1.0 + Math.sin(this.auraPulse * 3.0) * 0.06;
+            const pulseY = 1.0 + Math.cos(this.auraPulse * 2.6) * 0.05;
             this.windConeNode.setScale(pulseX, pulseY, 1);
-            this.windConeNode.setPosition(spec.windConeX, spec.windConeY, 0);
+            this.windConeNode.setPosition(spec.windConeX - fireShift + 12, spec.windConeY, 0);
         } else if (this.windConeNode.active) {
             this.windConeNode.active = false;
         }
 
-        // Legacy Handheld Magnet overlay: ONLY shown while riding vehicles (or if skin lacks integrated magnet frames).
-        // When running/flying on foot, the hero holds the dedicated integrated HD magnet directly in their hand!
+        // Legacy Handheld Magnet overlay: hidden on foot (uses integrated art) AND hidden for ALL vehicles
+        // (keeps pure magnetic coin-pull effect without floating magnet cluttering any vehicle!).
         const hasIntegratedFootMagnet =
             this.vehicle === 'none' && !this.headStartActive && !this.greenDashActive && this.skinBundle.magRun.length > 0;
-        if (showMagnet && !hasIntegratedFootMagnet) {
+        const hideMagnetSprite = hasIntegratedFootMagnet || this.vehicle !== 'none';
+        if (showMagnet && !hideMagnetSprite) {
             this.handMagnetNode.active = true;
             this.handMagnetAnimTimer += dt * 10;
             if (this.handMagnetAnimTimer >= 1 && this.handMagnetFrames.length > 0) {
